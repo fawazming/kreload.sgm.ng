@@ -10,6 +10,7 @@ $nav = [
     ['/admin/orders', 'Orders', 'Operations'],
     ['/admin/catalogue', 'Data catalogue', 'Catalogue & pricing'],
     ['/admin/pricing', 'Pricing & markup', null],
+    ['/admin/airtime', 'Airtime recharge', null],
     ['/admin/services', 'Services & policies', null],
     ['/admin/settings', 'Settings', 'Configuration'],
     ['/admin/support', 'Support', 'Support & safety'],

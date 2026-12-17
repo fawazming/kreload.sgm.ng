@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use App\Controllers\Admin;
+use App\Controllers\AirtimeController;
 use App\Controllers\AuthController;
 use App\Controllers\DashboardController;
 use App\Controllers\DataController;
@@ -26,11 +27,14 @@ return static function (Router $router): void {
     $router->get('/reset-password', [AuthController::class, 'showReset'], []);
     $router->post('/reset-password', [AuthController::class, 'reset']);
     $router->get('/buy-data', [DataController::class, 'index']);
+    $router->get('/buy-airtime', [AirtimeController::class, 'index']);
 
     // Customer
     $router->get('/dashboard', [DashboardController::class, 'index'], ['auth']);
     $router->post('/buy-data/confirm', [DataController::class, 'confirm'], ['auth']);
     $router->post('/buy-data/purchase', [DataController::class, 'purchase'], ['auth']);
+    $router->post('/buy-airtime/confirm', [AirtimeController::class, 'confirm'], ['auth']);
+    $router->post('/buy-airtime/purchase', [AirtimeController::class, 'purchase'], ['auth']);
     $router->get('/orders', [OrderController::class, 'index'], ['auth']);
     $router->get('/orders/{id}', [OrderController::class, 'show'], ['auth']);
     $router->get('/orders/{id}/receipt', [OrderController::class, 'receipt'], ['auth']);
@@ -64,6 +68,8 @@ return static function (Router $router): void {
     $router->post('/admin/catalogue/{id}/pricing', [Admin\CatalogueController::class, 'updatePricing'], ['admin']);
     $router->get('/admin/pricing', [Admin\PricingController::class, 'index'], ['admin']);
     $router->post('/admin/pricing', [Admin\PricingController::class, 'update'], ['admin']);
+    $router->get('/admin/airtime', [Admin\AirtimeController::class, 'index'], ['admin']);
+    $router->post('/admin/airtime', [Admin\AirtimeController::class, 'update'], ['admin']);
     $router->get('/admin/services', [Admin\ServicesController::class, 'index'], ['admin']);
     $router->post('/admin/services', [Admin\ServicesController::class, 'update'], ['admin']);
     $router->get('/admin/settings', [Admin\SettingsController::class, 'index'], ['admin']);

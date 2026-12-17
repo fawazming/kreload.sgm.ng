@@ -18,7 +18,7 @@ use App\Support\Settings;
           <label class="checkbox"><input type="checkbox" name="enabled_networks[]" value="<?= $nid ?>" <?= in_array($nid, $enabledNetworks, true) ? 'checked' : '' ?>> <?= e($nname) ?></label>
         <?php endforeach; ?>
       </div>
-      <p class="hint">Only data (GladTidings) has a verified API contract. Airtime, cable TV and electricity remain disabled until their endpoints and account permissions are confirmed.</p>
+      <p class="hint">Data and airtime recharge are live via verified GladTidings endpoints. Cable TV and electricity remain disabled until their endpoints and account permissions are confirmed. Configure airtime discount, limits and networks on the <a href="<?= e(url('/admin/airtime')) ?>">Airtime recharge</a> page.</p>
     </div>
     <div class="card">
       <h2>Purchase limits &amp; automation</h2>

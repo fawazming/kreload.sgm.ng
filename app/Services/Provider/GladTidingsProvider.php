@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services\Provider;
 
 use App\Core\Logger;
+use App\Core\Money;
 use App\Support\Settings;
 
 /**
@@ -15,6 +16,9 @@ use App\Support\Settings;
  *  - Buy data: POST /api/data/  body { network, mobile_number, plan, Ported_number }
  *      201 → { id, ident, Status, network, plan_name, plan_amount, ... }
  *  - Requery: GET /api/data/requery/{ident} → same transaction shape with Status
+ *  - Buy airtime: POST /api/topup/ body { network, amount, mobile_number, Ported_number, airtime_type }
+ *      201 → { id, ident, Status, network, mobile_number, amount, paid_amount, plan_network, ... }
+ *  - Airtime status: GET /api/topup/{id} → same transaction shape with Status
  *  - Wallet: GET /api/v2/Wallet_summary/ (or POST /api/Wallet_summary/)
  *  - User: GET /api/user/
  */
@@ -78,7 +82,7 @@ final class GladTidingsProvider implements ServiceProviderInterface
     public function getDataPlans(?string $network = null): ProviderResult
     {
         if ($this->isMock()) {
-            return new ProviderResult(true, 'successful', null, 'Mock catalogue loaded.', 'mock', ['data_plans' => self::mockPlans()], 200);
+            return new ProviderResult(true, 'successful', null, 'Mock catalogue loaded.', 'mock', ['data_plans' => self::mockPlans(), 'airtime_percentages' => self::mockAirtimePercentages()], 200);
         }
         $res = $this->request('GET', $this->path('gladtidings_data_plans_path', '/api/services/'), [], false);
         if (!$res['ok']) return ProviderResult::failure($res['error'] ?? 'Could not load data plans.', 'unknown', $res['http'] ?? null);
@@ -135,6 +139,63 @@ final class GladTidingsProvider implements ServiceProviderInterface
         return $this->normalizeTransaction($res['data'] ?? [], $res['http'] ?? 201);
     }
 
+    /**
+     * Buy airtime via verified POST /api/topup/.
+     * Payload uses amount_kobo (face value); the provider receives Naira amount.
+     * Never auto-retry after an ambiguous timeout/5xx.
+     */
+    public function purchaseAirtime(array $payload): ProviderResult
+    {
+        $network = (int) ($payload['network'] ?? 0);
+        $amountKobo = (int) ($payload['amount_kobo'] ?? 0);
+        $phone = (string) ($payload['mobile_number'] ?? '');
+        $ref = (string) ($payload['customer_ref'] ?? '');
+        if ($network <= 0 || $amountKobo <= 0 || $phone === '') {
+            return ProviderResult::failure('Invalid airtime purchase payload.', 'failed', null);
+        }
+        if ($this->isMock()) {
+            $ident = 'MOCKAT' . strtoupper(bin2hex(random_bytes(4)));
+            $id = random_int(2000000, 2999999);
+            $mode = strtolower((string) ($payload['mock_outcome'] ?? Settings::get('mock_outcome', 'successful')));
+            $status = match ($mode) {
+                'pending' => 'pending',
+                'failed' => 'failed',
+                'unknown' => 'unknown',
+                default => 'successful',
+            };
+            return new ProviderResult(true, $status, (string) $id, 'Mock airtime response (' . $status . ').', $status, [
+                'id' => $id, 'ident' => $ident, 'airtime_type' => 'VTU', 'Status' => $status,
+                'network' => $network, 'mobile_number' => $phone, 'amount' => (string) intdiv($amountKobo, 100),
+                'plan_amount' => (string) intdiv($amountKobo, 100), 'customer_ref' => $ref,
+            ], 201);
+        }
+        if ($this->token === '') {
+            return ProviderResult::failure('GladTidings API token is not configured.', 'failed');
+        }
+        $amount = ($amountKobo % 100 === 0)
+            ? intdiv($amountKobo, 100)
+            : (float) Money::toNairaString($amountKobo);
+        $airtimeType = strtoupper(trim((string) Settings::get('airtime_type', 'VTU')));
+        if ($airtimeType === '') $airtimeType = 'VTU';
+        $body = [
+            'network' => $network,
+            'amount' => $amount,
+            'mobile_number' => $phone,
+            'Ported_number' => filter_var(Settings::get('gladtidings_ported_number', '1'), FILTER_VALIDATE_BOOLEAN),
+            'airtime_type' => $airtimeType,
+        ];
+        $res = $this->request('POST', $this->path('gladtidings_airtime_purchase_path', '/api/topup/'), $body);
+        if ($res['timeout'] ?? false) {
+            return ProviderResult::unknown('Provider timed out after airtime submission; order will be checked before any retry.', null, null);
+        }
+        if (!$res['ok']) {
+            $http = $res['http'] ?? null;
+            $status = ($http !== null && $http >= 500) ? 'unknown' : 'failed';
+            return ProviderResult::failure($res['error'] ?? 'Provider rejected the airtime purchase.', $status, $http);
+        }
+        return $this->normalizeAirtimeTransaction($res['data'] ?? [], $res['http'] ?? 201);
+    }
+
     public function getTransactionStatus(string $reference): ProviderResult
     {
         if ($reference === '') return ProviderResult::failure('Missing provider reference.', 'unknown');
@@ -151,6 +212,28 @@ final class GladTidingsProvider implements ServiceProviderInterface
             return ProviderResult::failure($res['error'] ?? 'Status check failed.', 'unknown', $res['http'] ?? null, $reference);
         }
         return $this->normalizeTransaction($res['data'] ?? [], $res['http'] ?? 200);
+    }
+
+    /** Requery an airtime top-up via verified GET /api/topup/{id}. */
+    public function getAirtimeStatus(string $reference): ProviderResult
+    {
+        if ($reference === '') return ProviderResult::failure('Missing provider reference.', 'unknown');
+        if ($this->isMock()) {
+            $status = strtolower((string) Settings::get('mock_requery_status', 'successful'));
+            $mapped = match ($status) { 'pending' => 'pending', 'failed' => 'failed', 'unknown' => 'unknown', default => 'successful' };
+            return new ProviderResult(true, $mapped, $reference, 'Mock airtime requery (' . $mapped . ').', $mapped, ['id' => $reference, 'ident' => 'MOCKAT', 'Status' => $mapped], 200);
+        }
+        if ($this->token === '') return ProviderResult::failure('GladTidings API token is not configured.', 'unknown');
+        $path = rtrim($this->path('gladtidings_airtime_status_path', '/api/topup/'), '/') . '/' . rawurlencode($reference);
+        $res = $this->request('GET', $path);
+        if (($res['timeout'] ?? false)) return ProviderResult::unknown('Airtime status check timed out.', null, $reference);
+        if (!$res['ok']) {
+            if (!empty($res['http']) && (int) $res['http'] >= 500) {
+                return ProviderResult::unknown($res['error'] ?? 'Airtime status check failed.', 'unknown', $res['http']);
+            }
+            return ProviderResult::failure($res['error'] ?? 'Airtime status check failed.', 'unknown', $res['http'] ?? null, $reference);
+        }
+        return $this->normalizeAirtimeTransaction($res['data'] ?? [], $res['http'] ?? 200);
     }
 
     public function getWalletSummary(): ProviderResult
@@ -190,6 +273,25 @@ final class GladTidingsProvider implements ServiceProviderInterface
             'failed' => 'Provider reported the purchase failed.',
             'reversed' => 'Provider reversed the transaction.',
             default => 'Provider returned an unrecognised status; order needs review.',
+        };
+        $success = in_array($status, ['successful', 'pending'], true);
+        return new ProviderResult($success, $status, $ident, $safeMessage, is_scalar($rawStatus) ? (string) $rawStatus : null, $this->sanitizeData($data), $http);
+    }
+
+    /** Normalize an airtime top-up response (POST /api/topup/ or GET /api/topup/{id}). */
+    private function normalizeAirtimeTransaction(array $data, ?int $http): ProviderResult
+    {
+        $rawStatus = $data['Status'] ?? $data['status'] ?? null;
+        $status = self::mapStatus(is_scalar($rawStatus) ? (string) $rawStatus : null);
+        // Verified GET /api/topup/{id} uses the numeric transaction id.
+        $id = $data['id'] ?? $data['ident'] ?? $data['reference'] ?? null;
+        $ident = is_scalar($id) ? (string) $id : null;
+        $safeMessage = match ($status) {
+            'successful' => 'Provider confirmed the airtime recharge was successful.',
+            'pending' => 'Provider reports the airtime recharge is still processing.',
+            'failed' => 'Provider reported the airtime recharge failed.',
+            'reversed' => 'Provider reversed the airtime transaction.',
+            default => 'Provider returned an unrecognised airtime status; order needs review.',
         };
         $success = in_array($status, ['successful', 'pending'], true);
         return new ProviderResult($success, $status, $ident, $safeMessage, is_scalar($rawStatus) ? (string) $rawStatus : null, $this->sanitizeData($data), $http);
@@ -287,5 +389,15 @@ final class GladTidingsProvider implements ServiceProviderInterface
                 'TopUser_price' => 250, 'superuser_price' => 250,
             ]],
         ]];
+    }
+
+    private static function mockAirtimePercentages(): array
+    {
+        return [
+            ['name' => 'MTN', 'items' => [['network' => 1, 'network_name' => 'MTN', 'percent' => 97.0, 'api_percent' => 97.0]]],
+            ['name' => 'GLO', 'items' => [['network' => 2, 'network_name' => 'GLO', 'percent' => 93.0, 'api_percent' => 90.0]]],
+            ['name' => 'AIRTEL', 'items' => [['network' => 3, 'network_name' => 'AIRTEL', 'percent' => 98.0, 'api_percent' => 98.0]]],
+            ['name' => '9MOBILE', 'items' => [['network' => 6, 'network_name' => '9MOBILE', 'percent' => 96.5, 'api_percent' => 96.5]]],
+        ];
     }
 }

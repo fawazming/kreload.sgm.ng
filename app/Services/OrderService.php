@@ -59,6 +59,141 @@ final class OrderService
     }
 
     /**
+     * Validate an airtime recharge against current provider networks, limits and discount.
+     * Amount is the face value the recipient receives; charge is face value minus configured discount.
+     * @return array{ok:bool,message?:string,network?:array,face_value_kobo?:int,charge_kobo?:int,discount_kobo?:int,provider_cost_kobo?:int,recipient?:string,amount_input?:string,quote?:array}
+     */
+    public static function validateAirtimePurchase(int $networkId, string $amountInput, string $phone): array
+    {
+        if (!Settings::bool('airtime_enabled', true)) {
+            return ['ok' => false, 'message' => 'Airtime recharge is temporarily unavailable.'];
+        }
+        $networks = PricingService::airtimeNetworks();
+        if (!isset($networks[$networkId])) {
+            return ['ok' => false, 'message' => 'Selected network is not supported for airtime recharge.'];
+        }
+        if (!in_array($networkId, PricingService::enabledAirtimeNetworks(), true)) {
+            return ['ok' => false, 'message' => 'Airtime recharge is currently disabled on this network.'];
+        }
+        $faceKobo = Money::toKobo($amountInput);
+        if ($faceKobo === null || $faceKobo <= 0) {
+            return ['ok' => false, 'message' => 'Enter a valid airtime amount in Naira.'];
+        }
+        if ($faceKobo % 100 !== 0) {
+            return ['ok' => false, 'message' => 'Enter a whole Naira amount for airtime recharge.'];
+        }
+        $min = Money::toKobo((string) Settings::get('airtime_min_naira', '50')) ?? 5000;
+        $max = Money::toKobo((string) Settings::get('airtime_max_naira', '50000')) ?? 5000000;
+        if ($faceKobo < $min || $faceKobo > $max) {
+            return ['ok' => false, 'message' => 'Airtime amount must be between ' . Money::format($min) . ' and ' . Money::format($max) . '.'];
+        }
+        $recipient = self::normalizePhone($phone);
+        if ($recipient === null) {
+            return ['ok' => false, 'message' => 'Enter a valid Nigerian phone number (e.g. 08031234567).'];
+        }
+        $quote = PricingService::airtimeQuote($faceKobo, $networkId);
+        if ((int) $quote['charge_kobo'] <= 0) {
+            return ['ok' => false, 'message' => 'Airtime price could not be calculated.'];
+        }
+        return [
+            'ok' => true,
+            'network' => $networks[$networkId],
+            'face_value_kobo' => $faceKobo,
+            'charge_kobo' => (int) $quote['charge_kobo'],
+            'discount_kobo' => (int) $quote['discount_kobo'],
+            'provider_cost_kobo' => (int) $quote['provider_cost_kobo'],
+            'recipient' => $recipient,
+            'amount_input' => (string) intdiv($faceKobo, 100),
+            'quote' => $quote,
+        ];
+    }
+
+    /**
+     * Create an airtime order, debit the discounted charge atomically, then call provider outside the transaction.
+     * @return array{ok:bool,message:string,order:?array,duplicate:bool}
+     */
+    public static function createAirtimeOrder(int $userId, int $networkId, string $amountInput, string $phone, string $idempotencyKey): array
+    {
+        $validated = self::validateAirtimePurchase($networkId, $amountInput, $phone);
+        if (!$validated['ok']) {
+            return ['ok' => false, 'message' => (string) $validated['message'], 'order' => null, 'duplicate' => false];
+        }
+        $idempotencyKey = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', $idempotencyKey) ?? '', 0, 80);
+        if (strlen($idempotencyKey) < 16) {
+            return ['ok' => false, 'message' => 'Invalid recharge token. Please refresh the page and retry.', 'order' => null, 'duplicate' => false];
+        }
+        $pdo = Database::pdo();
+        $user = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+        $user->execute([$userId]);
+        $u = $user->fetch();
+        if (!$u || $u['status'] !== 'active') {
+            return ['ok' => false, 'message' => 'Your account is not active.', 'order' => null, 'duplicate' => false];
+        }
+
+        $network = $validated['network'];
+        $faceKobo = (int) $validated['face_value_kobo'];
+        $charge = (int) $validated['charge_kobo'];
+        $recipient = (string) $validated['recipient'];
+        $networkName = (string) $network['network_name'];
+        $planName = $networkName . ' Airtime ' . Money::format($faceKobo);
+
+        $result = Database::immediate(function () use ($pdo, $userId, $networkId, $networkName, $faceKobo, $charge, $recipient, $planName, $validated, $idempotencyKey) {
+            $dup = $pdo->prepare('SELECT * FROM orders WHERE idempotency_key = ?');
+            $dup->execute([$idempotencyKey]);
+            $existing = $dup->fetch();
+            if ($existing) {
+                return ['ok' => true, 'message' => 'This airtime recharge was already submitted.', 'order' => $existing, 'duplicate' => true];
+            }
+            $wallet = WalletService::ensureWallet($userId, $pdo);
+            if ((int) $wallet['balance_kobo'] < $charge) {
+                return ['ok' => false, 'message' => 'Insufficient wallet balance. You need ' . Money::format($charge - (int) $wallet['balance_kobo']) . ' more. Please fund your wallet.', 'order' => null, 'duplicate' => false];
+            }
+            $merchantRef = 'KA' . gmdate('ymdHis') . strtoupper(bin2hex(random_bytes(3)));
+            $now = Database::now();
+            $ins = $pdo->prepare('INSERT INTO orders (user_id, service, network_id, network_name, plan_id, plan_name, allowance, validity, recipient, amount_kobo, provider_cost_kobo, face_value_kobo, status, merchant_ref, idempotency_key, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $ins->execute([
+                $userId, 'airtime', $networkId, $networkName, 'airtime', $planName, Money::format($faceKobo, false), 'Instant', $recipient,
+                $charge, (int) $validated['provider_cost_kobo'], $faceKobo, 'pending', $merchantRef, $idempotencyKey, $now, $now,
+            ]);
+            $orderId = (int) $pdo->lastInsertId();
+            self::event($pdo, $orderId, 'created', 'Airtime recharge created: ' . $planName . ' for ' . $recipient);
+            WalletService::applyEntry(
+                $userId, 'debit', $charge, 'airtime_purchase', 'order:' . $merchantRef . ':debit',
+                'Airtime recharge: ' . $planName . ' for ' . $recipient,
+                'customer', $userId, $orderId
+            );
+            self::event($pdo, $orderId, 'debited', 'Wallet debited ' . Money::format($charge) . ' (face value ' . Money::format($faceKobo) . ', discount ' . Money::format($faceKobo - $charge) . ')');
+            $s = $pdo->prepare('SELECT * FROM orders WHERE id = ?');
+            $s->execute([$orderId]);
+            return ['ok' => true, 'message' => 'Airtime recharge created.', 'order' => $s->fetch(), 'duplicate' => false];
+        });
+
+        if (!$result['ok'] || $result['duplicate']) return $result;
+        $order = self::submitAirtimeToProvider((int) $result['order']['id']);
+        return ['ok' => true, 'message' => self::customerMessage($order), 'order' => $order, 'duplicate' => false];
+    }
+
+    /** Call provider outside DB transaction for an airtime order and reconcile result. */
+    public static function submitAirtimeToProvider(int $orderId): array
+    {
+        $order = self::findOrder($orderId);
+        if (!$order) throw new \RuntimeException('Order not found.');
+        if (!in_array($order['status'], ['pending', 'unknown'], true)) return $order;
+        $faceKobo = (int) ($order['face_value_kobo'] ?? 0);
+        if ($faceKobo <= 0) {
+            return self::applyProviderResult($orderId, ProviderResult::failure('Airtime order is missing the recharge face value.', 'failed'), 'provider_response');
+        }
+        $result = self::provider()->purchaseAirtime([
+            'network' => (int) $order['network_id'],
+            'amount_kobo' => $faceKobo,
+            'mobile_number' => (string) $order['recipient'],
+            'customer_ref' => (string) $order['merchant_ref'],
+        ]);
+        return self::applyProviderResult($orderId, $result, 'provider_response');
+    }
+
+    /**
      * Create order, debit wallet atomically, then call provider outside the transaction.
      * @return array{ok:bool,message:string,order:?array,duplicate:bool}
      */
@@ -138,6 +273,16 @@ final class OrderService
 
     private static function customerMessage(array $order): string
     {
+        if (($order['service'] ?? 'data') === 'airtime') {
+            return match ($order['status'] ?? '') {
+                'successful' => 'Success! Your airtime recharge was confirmed by the provider.',
+                'pending' => 'Your airtime recharge is pending with the provider. We will keep checking its status — no need to buy again.',
+                'unknown' => 'Your airtime recharge is being reviewed by the provider. We will update it automatically; do not buy again.',
+                'failed' => 'The provider could not complete this airtime recharge. Your wallet has been refunded.',
+                'reversed' => 'The provider reversed this airtime recharge. Your wallet has been refunded.',
+                default => 'Airtime recharge submitted.',
+            };
+        }
         return match ($order['status'] ?? '') {
             'successful' => 'Success! Your data purchase was confirmed by the provider.',
             'pending' => 'Your order is pending with the provider. We will keep checking its status — no need to buy again.',
@@ -237,8 +382,14 @@ final class OrderService
         if (!in_array($order['status'], ['pending', 'unknown'], true)) {
             return ['ok' => true, 'message' => 'Order is already ' . $order['status'] . '; no requery needed.', 'order' => $order];
         }
-        $ref = (string) ($order['provider_reference'] ?: $order['merchant_ref']);
-        $result = self::provider()->getTransactionStatus($ref);
+        $ref = (string) ($order['provider_reference'] ?? '');
+        if ($ref === '') {
+            return ['ok' => false, 'message' => 'Order has no provider reference yet; it remains pending for manual review.', 'order' => $order];
+        }
+        $isAirtime = ($order['service'] ?? 'data') === 'airtime';
+        $result = $isAirtime
+            ? self::provider()->getAirtimeStatus($ref)
+            : self::provider()->getTransactionStatus($ref);
         $pdo = Database::pdo();
         $pdo->prepare('UPDATE orders SET requery_count = requery_count + 1, last_checked_at = ?, updated_at = ? WHERE id = ?')
             ->execute([Database::now(), Database::now(), $orderId]);
@@ -277,15 +428,19 @@ final class OrderService
         $u = $pdo->prepare('SELECT name, email, phone FROM users WHERE id = ?');
         $u->execute([(int) $order['user_id']]);
         $user = $u->fetch() ?: [];
+        $isAirtime = ($order['service'] ?? 'data') === 'airtime';
         $lines = [
-            ($event === 'order_successful' ? '✅' : '❌') . ' Data order ' . status_label($order['status']),
+            ($event === 'order_successful' ? '✅ ' : '❌ ') . ($isAirtime ? 'Airtime recharge ' : 'Data order ') . status_label($order['status']),
             'Ref: ' . $order['merchant_ref'],
             'Customer: ' . ($user['name'] ?? 'N/A') . ' (' . ($user['email'] ?? 'N/A') . ')',
             'Plan: ' . $order['plan_name'] . ' (' . $order['plan_id'] . ')',
             'Recipient: ' . $order['recipient'],
-            'Amount: ' . Money::format((int) $order['amount_kobo']),
-            'Provider: ' . Settings::get('provider_name', 'GladTidings'),
         ];
+        if ($isAirtime && !empty($order['face_value_kobo'])) {
+            $lines[] = 'Recharge value: ' . Money::format((int) $order['face_value_kobo']);
+        }
+        $lines[] = 'Amount: ' . Money::format((int) $order['amount_kobo']);
+        $lines[] = 'Provider: ' . Settings::get('provider_name', 'GladTidings');
         if (!empty($order['provider_reference'])) $lines[] = 'Provider ref: ' . $order['provider_reference'];
         if (!empty($order['refunded_at'])) $lines[] = 'Wallet refunded: ' . Money::format((int) $order['amount_kobo']);
         NotificationService::notify($event, implode("\n", $lines));

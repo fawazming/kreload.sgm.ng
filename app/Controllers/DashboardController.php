@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\Database;
 use App\Core\Money;
 use App\Services\OrderService;
+use App\Services\PricingService;
 use App\Services\WalletService;
 use App\Support\Settings;
 
@@ -39,6 +40,15 @@ final class DashboardController extends Controller
             $q->execute($networks);
             $featured = $q->fetchAll();
         }
+        $airtimeNetworks = [];
+        $airtimeEnabled = Settings::bool('airtime_enabled', true);
+        if ($airtimeEnabled) {
+            $allNetworks = PricingService::airtimeNetworks();
+            foreach (PricingService::enabledAirtimeNetworks() as $networkId) {
+                if (isset($allNetworks[$networkId])) $airtimeNetworks[$networkId] = $allNetworks[$networkId];
+            }
+            if (!$airtimeNetworks) $airtimeEnabled = false;
+        }
         $this->render('customer/dashboard', [
             'title' => 'Dashboard',
             'wallet' => $wallet,
@@ -47,6 +57,13 @@ final class DashboardController extends Controller
             'stats' => $stats,
             'featuredPlans' => $featured,
             'balanceKobo' => (int) $wallet['balance_kobo'],
+            'airtimeEnabled' => $airtimeEnabled,
+            'airtimeNetworks' => $airtimeNetworks,
+            'airtimeDefault' => (string) Settings::get('airtime_default_naira', '100'),
+            'airtimeMin' => (string) Settings::get('airtime_min_naira', '50'),
+            'airtimeMax' => (string) Settings::get('airtime_max_naira', '50000'),
+            'airtimeDiscountLabel' => PricingService::airtimeDiscountLabel(),
+            'phone' => Auth::user()['phone'] ?? '',
         ]);
     }
 }

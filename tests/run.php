@@ -406,7 +406,194 @@ test('requery uses documented GET /api/data/requery/{ident} path', function () {
     assert_same('https://www.gladtidingsdata.com/api/data/requery/DataXYZ', $calls[0]['url']);
 });
 
-echo "\n[5] Rivo payment gateway (mocked HTTP)\n";
+echo "\n[5] Airtime recharge (discounts, orders, refunds, provider)\n";
+
+test('airtime quote defaults to ₦1 off — pay ₦999 for a ₦1,000 recharge', function () {
+    $q = PricingService::airtimeQuote(100000, 1);
+    assert_same(100000, $q['face_value_kobo']);
+    assert_same(100, $q['discount_kobo']);
+    assert_same(99900, $q['charge_kobo']);
+    assert_same('₦1 off', $q['discount_label']);
+    assert_same(97000, $q['provider_cost_kobo'], 'MTN provider cost estimate at 97%');
+    assert_same(2900, $q['margin_kobo']);
+    $glo = PricingService::airtimeQuote(100000, 2);
+    assert_same(99900, $glo['charge_kobo'], 'Discount is flat across networks');
+    assert_same(90000, $glo['provider_cost_kobo'], 'GLO provider cost estimate at 90%');
+});
+
+test('airtime discount, limits and networks are customizable by admin settings', function () {
+    $base = [
+        'airtime_enabled' => '1',
+        'airtime_min_naira' => '50',
+        'airtime_max_naira' => '50000',
+        'airtime_default_naira' => '100',
+        'airtime_networks' => ['1', '2', '3', '6'],
+    ];
+    PricingService::saveAirtimeSettings(0, array_merge($base, ['airtime_discount_type' => 'percent', 'airtime_discount_value' => '1']));
+    $q = PricingService::airtimeQuote(100000, 1);
+    assert_same(1000, $q['discount_kobo'], '1% of ₦1,000 = ₦10');
+    assert_same(99000, $q['charge_kobo']);
+    assert_same('1% off', $q['discount_label']);
+
+    PricingService::saveAirtimeSettings(0, array_merge($base, ['airtime_discount_type' => 'flat', 'airtime_discount_value' => '25']));
+    assert_same(97500, PricingService::airtimeQuote(100000, 1)['charge_kobo']);
+    assert_same('₦25 off', PricingService::airtimeDiscountLabel());
+
+    PricingService::saveAirtimeSettings(0, array_merge($base, ['airtime_discount_type' => 'flat', 'airtime_discount_value' => '1', 'airtime_networks' => ['1', '3']]));
+    assert_same([1, 3], PricingService::enabledAirtimeNetworks());
+    assert_true(!OrderService::validateAirtimePurchase(2, '100', '08031234567')['ok'], 'Disabled network must reject');
+    assert_true(!OrderService::validateAirtimePurchase(1, '40', '08031234567')['ok'], 'Below minimum must reject');
+
+    assert_throws(function () use ($base) {
+        PricingService::saveAirtimeSettings(0, array_merge($base, ['airtime_discount_type' => 'percent', 'airtime_discount_value' => '150']));
+    }, 'Percent above 100 must fail');
+
+    // Restore launch defaults for later tests.
+    PricingService::saveAirtimeSettings(0, array_merge($base, ['airtime_discount_type' => 'flat', 'airtime_discount_value' => '1']));
+    assert_same(99900, PricingService::airtimeQuote(100000, 1)['charge_kobo']);
+    assert_same([1, 2, 3, 6], PricingService::enabledAirtimeNetworks());
+});
+
+test('airtime validation rejects bad input and insufficient balance leaves wallet untouched', function () {
+    $poor = makeUser('airtime-poor@example.test', 'customer', 5000);
+    $v = OrderService::validateAirtimePurchase(1, '1000', '08031234567');
+    assert_true($v['ok'], (string) ($v['message'] ?? ''));
+    assert_same('08031234567', $v['recipient']);
+    assert_same(100000, $v['face_value_kobo']);
+    assert_same(99900, $v['charge_kobo']);
+    assert_true(!OrderService::validateAirtimePurchase(1, '100.50', '08031234567')['ok'], 'Fractional Naira rejected');
+    assert_true(!OrderService::validateAirtimePurchase(1, '100', '12345')['ok'], 'Invalid phone rejected');
+    assert_true(!OrderService::validateAirtimePurchase(4, '100', '08031234567')['ok'], 'Unknown network rejected');
+    $ordersBefore = (int) Database::pdo()->query("SELECT COUNT(*) FROM orders WHERE service = 'airtime'")->fetchColumn();
+    $res = OrderService::createAirtimeOrder($poor['id'], 1, '1000', '08031234567', 'airtime-poor-' . bin2hex(random_bytes(8)));
+    assert_true(!$res['ok'], 'Should fail on insufficient funds');
+    assert_true(str_contains($res['message'], 'Insufficient'));
+    assert_same(5000, WalletService::balanceKobo($poor['id']));
+    assert_same($ordersBefore, (int) Database::pdo()->query("SELECT COUNT(*) FROM orders WHERE service = 'airtime'")->fetchColumn());
+});
+
+test('successful airtime recharge debits discounted price once and is idempotent', function () {
+    Settings::set('mock_outcome', 'successful');
+    $user = makeUser('airtime-ok@example.test', 'customer', 200000);
+    $key = 'airtime-ok-' . bin2hex(random_bytes(10));
+    $res = OrderService::createAirtimeOrder($user['id'], 1, '1000', '08031234567', $key);
+    assert_true($res['ok'], $res['message']);
+    $order = $res['order'];
+    assert_same('airtime', $order['service']);
+    assert_same('successful', $order['status']);
+    assert_same(99900, (int) $order['amount_kobo']);
+    assert_same(100000, (int) $order['face_value_kobo']);
+    assert_same(97000, (int) $order['provider_cost_kobo']);
+    assert_true(str_starts_with($order['merchant_ref'], 'KA'));
+    assert_true(!empty($order['provider_reference']), 'Airtime provider reference saved');
+    assert_same(100100, WalletService::balanceKobo($user['id']), 'Charged ₦999 from ₦2,000');
+    $ledger = Database::pdo()->prepare('SELECT COUNT(*) FROM wallet_ledger WHERE order_id = ?');
+    $ledger->execute([(int) $order['id']]);
+    assert_same(1, (int) $ledger->fetchColumn(), 'Exactly one debit ledger entry');
+
+    $dup = OrderService::createAirtimeOrder($user['id'], 1, '1000', '08031234567', $key);
+    assert_true($dup['ok'] && $dup['duplicate'], 'Duplicate submit returns existing recharge');
+    assert_same((int) $order['id'], (int) $dup['order']['id']);
+    assert_same(100100, WalletService::balanceKobo($user['id']), 'Duplicate must not debit again');
+});
+
+test('failed airtime recharge refunds charged amount exactly once', function () {
+    Settings::set('mock_outcome', 'failed');
+    $user = makeUser('airtime-fail@example.test', 'customer', 50000);
+    $before = WalletService::balanceKobo($user['id']);
+    $res = OrderService::createAirtimeOrder($user['id'], 1, '100', '08098765432', 'airtime-fail-' . bin2hex(random_bytes(8)));
+    assert_true($res['ok'], $res['message']);
+    $order = $res['order'];
+    assert_same('failed', $order['status']);
+    assert_same(9900, (int) $order['amount_kobo'], '₦100 face minus ₦1 discount = ₦99');
+    assert_true($order['refunded_at'] !== null);
+    assert_same($before, WalletService::balanceKobo($user['id']), 'Full discounted charge refunded');
+    assert_true(WalletService::findByReference('refund:' . $order['merchant_ref']) !== null);
+    OrderService::applyProviderResult((int) $order['id'], new ProviderResult(false, 'failed', $order['provider_reference'], 'Duplicate failure', 'failed'), 'dup');
+    assert_same($before, WalletService::balanceKobo($user['id']), 'No duplicate refund');
+    Settings::set('mock_outcome', 'successful');
+});
+
+test('pending airtime recharge is requeried and success does not debit again', function () {
+    Settings::set('mock_outcome', 'pending');
+    $user = makeUser('airtime-pending@example.test', 'customer', 100000);
+    $res = OrderService::createAirtimeOrder($user['id'], 1, '100', '08011112222', 'airtime-pend-' . bin2hex(random_bytes(8)));
+    $order = $res['order'];
+    assert_same('pending', $order['status']);
+    assert_same(90100, WalletService::balanceKobo($user['id']), 'Charged ₦99, pending not refunded');
+    assert_true($order['refunded_at'] === null);
+    Settings::set('mock_requery_status', 'successful');
+    $re = OrderService::requeryOrder((int) $order['id']);
+    assert_same('successful', $re['order']['status']);
+    assert_same(90100, WalletService::balanceKobo($user['id']), 'No second debit or credit on requery success');
+    assert_same(1, (int) $re['order']['requery_count']);
+    Settings::set('mock_outcome', 'successful');
+    Settings::set('mock_requery_status', 'successful');
+});
+
+test('airtime provider sends documented /api/topup/ payload and requeries by id', function () {
+    $calls = [];
+    $transport = makeTransport($calls, function ($method, $url) {
+        if ($method === 'POST') {
+            return ['raw' => json_encode([
+                'id' => 2743293, 'airtime_type' => 'VTU', 'ident' => '3d69b12345', 'network' => 2,
+                'paid_amount' => '93.5', 'mobile_number' => '08031234567', 'amount' => '100',
+                'plan_amount' => '100', 'client_ip' => '197.210.53.44', 'plan_network' => 'GLO',
+                'api_response' => 'You have topped up 100.00 NGN', 'Status' => 'successful',
+            ]), 'http' => 201, 'error' => '', 'errno' => 0];
+        }
+        return ['raw' => json_encode([
+            'id' => 2743293, 'ident' => '3d69b12345', 'network' => 2, 'Status' => 'successful',
+            'client_ip' => '197.210.53.44', 'plan_network' => 'GLO',
+        ]), 'http' => 200, 'error' => '', 'errno' => 0];
+    });
+    $provider = new GladTidingsProvider([
+        'gladtidings_base_url' => 'https://www.gladtidingsdata.com',
+        'gladtidings_api_token' => 'SECRET_TOKEN_AIRTIME',
+        'provider_mode' => 'live',
+        'gladtidings_auth_scheme' => 'token',
+    ], $transport);
+    $res = $provider->purchaseAirtime(['network' => 2, 'amount_kobo' => 10000, 'mobile_number' => '08031234567', 'customer_ref' => 'KATEST']);
+    assert_true($res->success, $res->message);
+    assert_same('successful', $res->status);
+    assert_same('2743293', $res->providerReference, 'Airtime reference is numeric top-up id');
+    assert_same(1, count($calls), 'Single provider call (no blind retry)');
+    assert_same('POST', $calls[0]['method']);
+    assert_same('https://www.gladtidingsdata.com/api/topup/', $calls[0]['url']);
+    assert_true(in_array('Authorization: Token SECRET_TOKEN_AIRTIME', $calls[0]['headers'], true), 'Token auth header expected');
+    assert_true(in_array('Content-Type: application/json', $calls[0]['headers'], true));
+    $body = json_decode((string) $calls[0]['payload'], true);
+    assert_same(2, $body['network']);
+    assert_same(100, $body['amount'], 'Amount sent in Naira, not kobo');
+    assert_same('08031234567', $body['mobile_number']);
+    assert_same(true, $body['Ported_number']);
+    assert_same('VTU', $body['airtime_type']);
+    assert_true(!isset($res->data['client_ip']), 'client_ip stripped');
+    assert_true(!str_contains(json_encode($res->toArray()), 'SECRET_TOKEN_AIRTIME'), 'Token must not leak');
+
+    $status = $provider->getAirtimeStatus('2743293');
+    assert_true($status->success);
+    assert_same('successful', $status->status);
+    assert_same(2, count($calls));
+    assert_same('GET', $calls[1]['method']);
+    assert_same('https://www.gladtidingsdata.com/api/topup/2743293', $calls[1]['url']);
+});
+
+test('airtime timeout after submission is uncertain (unknown), not failed, with a single call', function () {
+    $calls = [];
+    $transport = makeTransport($calls, fn() => ['raw' => false, 'http' => 0, 'error' => 'Operation timed out', 'errno' => 28]);
+    $provider = new GladTidingsProvider([
+        'gladtidings_base_url' => 'https://www.gladtidingsdata.com',
+        'gladtidings_api_token' => 'T',
+        'provider_mode' => 'live',
+    ], $transport);
+    $res = $provider->purchaseAirtime(['network' => 1, 'amount_kobo' => 10000, 'mobile_number' => '08031234567']);
+    assert_same('unknown', $res->status);
+    assert_true(!$res->success);
+    assert_same(1, count($calls), 'Never auto-retry ambiguous airtime purchases');
+});
+
+echo "\n[6] Rivo payment gateway (mocked HTTP)\n";
 
 Settings::set('rivo_enabled', '1');
 Settings::set('rivo_api_key', 'pgsk_test_abc.secret');
@@ -571,7 +758,7 @@ test('Telegram notifications only send when enabled and stay harmless when disab
     Settings::set('telegram_enabled', '0');
 });
 
-echo "\n[6] Reconcile summary\n";
+echo "\n[7] Reconcile summary\n";
 
 test('reconcile runs safely and returns summary', function () {
     $summary = OrderService::reconcile();

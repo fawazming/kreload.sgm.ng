@@ -11,8 +11,50 @@ $stats = $stats ?? [];
   <div class="btn-row">
     <a class="btn btn-lime" href="<?= e(url('/wallet')) ?>">Fund wallet</a>
     <a class="btn btn-outline" style="color:var(--paper);border-color:#55554d" href="<?= e(url('/buy-data')) ?>">Buy data</a>
+    <?php if (!empty($airtimeEnabled)): ?><a class="btn btn-outline" style="color:var(--paper);border-color:#55554d" href="<?= e(url('/buy-airtime')) ?>">Buy airtime</a><?php endif; ?>
   </div>
 </section>
+
+<?php if (!empty($airtimeEnabled) && !empty($airtimeNetworks)): ?>
+<section class="section">
+  <div class="card" style="border-color:var(--lime);background:var(--cream)">
+    <div class="section-head" style="margin-bottom:.75rem">
+      <div>
+        <h2 style="margin:0 0 .2rem">Quick airtime recharge</h2>
+        <p class="muted" style="margin:0">Instant top-up on any enabled network. Offer: <strong><?= e($airtimeDiscountLabel ?? '') ?></strong> — pay less than the recharge value.</p>
+      </div>
+      <span class="pill pill-lime">Instant</span>
+    </div>
+    <form method="post" action="<?= e(url('/buy-airtime/confirm')) ?>" data-once data-busy-text="Checking…">
+      <?= csrf_field() ?>
+      <div class="grid grid-3" style="align-items:end">
+        <div class="field" style="margin:0">
+          <label for="dash_airtime_network">Network</label>
+          <select id="dash_airtime_network" name="network_id" required>
+            <?php foreach ($airtimeNetworks as $nid => $network): ?>
+              <option value="<?= (int) $nid ?>"><?= e($network['network_name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="field" style="margin:0">
+          <label for="dash_airtime_amount">Recharge amount (₦)</label>
+          <input id="dash_airtime_amount" name="amount" type="text" inputmode="decimal" required value="<?= e((string) ($airtimeDefault ?? '100')) ?>" placeholder="e.g. 1000">
+          <div class="hint"><?= e('₦' . ($airtimeMin ?? '50')) ?> – <?= e('₦' . ($airtimeMax ?? '50000')) ?></div>
+        </div>
+        <div class="field" style="margin:0">
+          <label for="dash_airtime_phone">Recipient phone number</label>
+          <input id="dash_airtime_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required value="<?= e((string) ($phone ?? '')) ?>" placeholder="08031234567">
+        </div>
+      </div>
+      <div class="btn-row" style="margin-top:.75rem">
+        <button class="btn btn-lime" type="submit">Continue to airtime confirmation →</button>
+        <a class="btn btn-outline" href="<?= e(url('/buy-airtime')) ?>">Airtime page</a>
+      </div>
+      <p class="hint" style="margin:.6rem 0 0">You will see the exact discounted total before your wallet is debited. Failed recharges are refunded automatically exactly once.</p>
+    </form>
+  </div>
+</section>
+<?php endif; ?>
 
 <section class="section">
   <div class="grid grid-4">

@@ -22,7 +22,15 @@ Auth scheme is selectable in Settings (`Token`, `Bearer`, raw) for flexibility. 
 | User/connection test | GET | `/api/user/` | Yes | Used for Admin "Test connection". |
 | Wallet summary | GET | `/api/v2/Wallet_summary/` | Yes | Also documented as POST. Not required for customer flow. |
 
-Path prefixes, base URL, connect/total timeouts and auth scheme are admin-configurable.
+`POST /api/topup/` body: `{network, amount, mobile_number, Ported_number, airtime_type}` where `amount` is the face value in Naira and `airtime_type` defaults to `VTU`.
+
+`GET /api/topup/{id}` returns the same transaction shape with `Status`; the numeric `id` from the purchase response is stored as `orders.provider_reference` for airtime orders. (Implemented by `GladTidingsProvider::purchaseAirtime()` and `getAirtimeStatus()` with configurable paths `gladtidings_airtime_purchase_path` and `gladtidings_airtime_status_path`.)
+
+## Airtime networks & pricing (verified live)
+
+`GET /api/services/` also returns `airtime_percentages` groups. Observed network mappings in that response: **MTN=1**, **GLO=2**, **AIRTEL=3**, **9MOBILE=6**. For each network, `api_percent` is used as the estimated provider cost rate (e.g. MTN `97` → merchant cost ≈ 97% of face value). These rates are cached in `airtime_networks` by catalogue sync (with seeded fallback values).
+
+Customer price for an airtime recharge is the **face value minus the configured discount**, not a markup: default is flat **₦1 off** (pay ₦999 for a ₦1,000 recharge), configurable to another flat Naira amount or a percentage under Admin → Airtime recharge. Customer charge is floored at ₦1.00. The wallet is charged `orders.amount_kobo`; the recipient receives `orders.face_value_kobo`.
 
 ## Launch plan (verified live)
 
@@ -55,7 +63,8 @@ Settings → Provider → Mode = `Mock` (`provider_mode=mock`). Mock purchase ou
 
 ## Unknowns / not implemented
 
-- **Airtime, cable TV, electricity**: no verified endpoints or permissions; not exposed.
-- **Webhooks**: no verified signed webhook contract; no public purchase webhook is enabled. Status is resolved by authenticated requery.
+- **Cable TV, electricity**: no verified endpoints or permissions; not exposed.
+- **Webhooks**: no verified signed webhook contract; no public purchase webhook is enabled. Status is resolved by authenticated requery for both data (`/api/data/requery/{ident}`) and airtime (`/api/topup/{id}`).
+- **Airtime account permissions**: the `/api/topup/` contract is verified from the provider's documentation, but live purchases require a funded GladTidings account with airtime permission; test with a small live recharge after switching out of Mock mode.
 - **Provider-price field naming**: live catalogue exposes multiple price fields; default is `api_price`, selectable in Settings. If your account's applicable cost field differs, change `provider_price_source` in Settings and re-sync.
 - **Rate limits**: provider-published rate limits were not available; set timeouts conservatively and monitor `/admin/health`.

@@ -91,9 +91,47 @@ final class CatalogueService
         // Recalculate retail prices with existing per-plan overrides preserved.
         PricingService::recalculateAll();
         self::applyPlanOverridesAfterSync();
-        $msg = "Catalogue synced: {$count} plans imported" . ($skip ? ", {$skip} skipped" : '') . '.';
+        $airtimeCount = self::syncAirtimeNetworks($result->data['airtime_percentages'] ?? []);
+        $msg = "Catalogue synced: {$count} plans imported" . ($skip ? ", {$skip} skipped" : '') . ($airtimeCount > 0 ? ", {$airtimeCount} airtime networks updated" : '') . '.';
         self::logSync('success', $msg, $count);
         return ['ok' => true, 'message' => $msg, 'count' => $count];
+    }
+
+    /** Cache verified airtime cost rates from the public /api/services/ airtime_percentages list. */
+    private static function syncAirtimeNetworks(mixed $groups): int
+    {
+        if (!is_array($groups) || !$groups) return 0;
+        $pdo = Database::pdo();
+        $now = Database::now();
+        $upsert = $pdo->prepare('INSERT INTO airtime_networks
+            (network_id, network_name, api_percent, raw_json, last_synced_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(network_id) DO UPDATE SET
+                network_name = excluded.network_name,
+                api_percent = excluded.api_percent,
+                raw_json = excluded.raw_json,
+                last_synced_at = excluded.last_synced_at,
+                updated_at = excluded.updated_at');
+        $count = 0;
+        Database::transaction(function () use ($groups, $upsert, $now, &$count) {
+            foreach ($groups as $group) {
+                if (!is_array($group)) continue;
+                $groupName = strtoupper(trim((string) ($group['name'] ?? '')));
+                foreach (($group['items'] ?? []) as $item) {
+                    if (!is_array($item)) continue;
+                    $networkId = (int) ($item['network'] ?? 0);
+                    $networkName = strtoupper(trim((string) ($item['network_name'] ?? $groupName)));
+                    if ($networkId <= 0 || $networkName === '') continue;
+                    $rate = $item['api_percent'] ?? $item['percent'] ?? 0;
+                    $apiPercent = is_numeric($rate) ? max(0.0, min(100.0, (float) $rate)) : 0.0;
+                    $raw = $item;
+                    unset($raw['client_ip']);
+                    $upsert->execute([$networkId, $networkName, $apiPercent, json_encode($raw, JSON_UNESCAPED_SLASHES), $now, $now, $now]);
+                    $count++;
+                }
+            }
+        });
+        return $count;
     }
 
     /** After sync, re-apply existing plan overrides that were reset by upsert logic. */

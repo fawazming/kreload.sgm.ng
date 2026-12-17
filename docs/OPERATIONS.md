@@ -13,10 +13,11 @@
 3. Settings → Provider: enter token, `Live` mode, `api_price` cost source, test connection.
 4. Settings → Rivo: enter API key, enable, test connection.
 5. Settings → Telegram: bot token + chat ID, enable, choose events, send test.
-6. Catalogue → Sync plans; verify plan **265 MTN 10GB** appears pinned and featured.
+6. Catalogue → Sync plans; verify plan **265 MTN 10GB** appears pinned and featured and airtime network rates are populated.
 7. Pricing & markup: set global markup (default **10%**); use per-network or per-plan markup/fixed price for exceptions. Formula: `ceil(provider_price × (1 + percent/100))`, minimum ₦1.00.
-8. Services & policies: set funding/order limits, enable networks, support contacts, maintenance off. Optional maintenance mode blocks storefront (admins and `/login` stay reachable) with HTTP 503.
-9. Configure cron for reconcile, sync, backup. Test a small Rivo funding (if live) and verify Telegram alert. Use Mock mode for a safe end-to-end purchase rehearsal.
+8. Airtime recharge: confirm enabled, choose discount type/value (default flat **₦1 off → pay ₦999 for ₦1,000**), min/max/default amounts and enabled networks.
+9. Services & policies: set funding/order limits, enable networks, support contacts, maintenance off. Optional maintenance mode blocks storefront (admins and `/login` stay reachable) with HTTP 503.
+10. Configure cron for reconcile, sync, backup. Test a small Rivo funding (if live) and verify Telegram alert. Use Mock mode for a safe end-to-end data and airtime rehearsal.
 
 ## Markup precedence
 
@@ -27,6 +28,8 @@
 
 Provider cost field: `api_price` by default, falling back to `plan_amount`; configurable under Settings → Provider (re-sync after changing).
 
+Airtime pricing does not use markup: customer charge = recharge face value minus configured discount (flat Naira or percent), minimum ₦1.00, configured under Admin → Airtime recharge. Estimated provider cost comes from the synced `airtime_percentages` rate (`airtime_networks.api_percent`).
+
 ## Customer flow notes
 
 - Sign-in uses `password_hash`/`password_verify`, session ID regeneration, login throttling via `rate_limits`, cookie `HttpOnly`, `SameSite=Lax`, `Secure` when configured.
@@ -34,6 +37,7 @@ Provider cost field: `api_price` by default, falling back to `plan_amount`; conf
 - Forgot password shows a generic message (no account enumeration); a `password_reset_request` Telegram alert is sent if enabled. Admin generates a one-time link on Admin → Customer detail (valid 1 hour, shown once, single-use). The link is `{APP_URL}/reset-password?token=...`.
 - Purchases: confirmation screen → server-side validation (plan active, phone format, enabled network, limits, server price) → atomic wallet debit + order create keyed by idempotency key → single provider call → apply mapped result: success final, pending/unknown kept and requeried, failed/reversed refunded exactly once.
 - Timeout/5xx after submission is **unknown** — never auto-refunded, never auto-retried. Requery resolves it.
+- Airtime recharge: same confirmation → server-side validation (enabled network, whole-Naira amount, limits, phone, current quote) → atomic wallet debit of the discounted charge + order create keyed by idempotency key → single `POST /api/topup/` call → apply mapped result; success final, pending/unknown kept and requeried via `GET /api/topup/{id}`, failed/reversed refunded exactly once for the discounted charge. `orders.face_value_kobo` stores the recharge value and `orders.amount_kobo` the wallet charge.
 - Rivo: create payment session with deterministic idempotency key, reuse pending session for same user+amount within 30 minutes, hosted checkout, verify via `POST /api/v1/payment/verify` with exact amount match before atomic credit (`rivo:{reference}`). Browser redirect/status polling never credits directly. Pending/processing states do not credit.
 
 ## Security checklist
@@ -59,7 +63,7 @@ Provider cost field: `api_price` by default, falling back to `plan_amount`; conf
 ## Catalogue sync runbook
 
 - Admin Catalogue → **Sync plans from GladTidings** or `php bin/sync-catalogue.php`.
-- Plans are upserted by provider plan ID, preserving per-plan markup/fixed override and active state; launch plan 265 is kept active and featured. Prices recalculated after sync.
+- Plans are upserted by provider plan ID, preserving per-plan markup/fixed override and active state; launch plan 265 is kept active and featured. Prices recalculated after sync. Airtime network cost rates are upserted into `airtime_networks` from `airtime_percentages`.
 - Failed sync keeps the last good catalogue and logs a warning in `catalogue_sync_logs`.
 - Disable risky or unavailable plans individually; disabled plans cannot be purchased even with a crafted request.
 

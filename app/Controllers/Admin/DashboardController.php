@@ -7,6 +7,7 @@ use App\Controllers\Controller;
 use App\Core\Database;
 use App\Services\CatalogueService;
 use App\Services\OrderService;
+use App\Services\PricingService;
 use App\Support\Settings;
 
 final class DashboardController extends Controller
@@ -27,7 +28,13 @@ final class DashboardController extends Controller
             'pending' => (int) $pdo->query("SELECT COUNT(*) FROM orders WHERE status IN ('created','pending','unknown')")->fetchColumn(),
             'wallet_liabilities_kobo' => (int) $pdo->query('SELECT COALESCE(SUM(balance_kobo),0) FROM wallets')->fetchColumn(),
             'funding_range_kobo' => (int) $pdo->query("SELECT COALESCE(SUM(amount_kobo),0) FROM payments WHERE status = 'successful' AND created_at >= " . $pdo->quote($since))->fetchColumn(),
+            'airtime_orders_range' => (int) $pdo->query("SELECT COUNT(*) FROM orders WHERE service = 'airtime' AND created_at >= " . $pdo->quote($since))->fetchColumn(),
+            'airtime_sales_range_kobo' => (int) $pdo->query("SELECT COALESCE(SUM(amount_kobo),0) FROM orders WHERE service = 'airtime' AND status = 'successful' AND created_at >= " . $pdo->quote($since))->fetchColumn(),
         ];
+        $airtimeEnabled = Settings::bool('airtime_enabled', true);
+        $enabledAirtime = PricingService::enabledAirtimeNetworks();
+        $previewNetwork = $enabledAirtime[0] ?? 1;
+        $airtimeExample = PricingService::airtimeQuote(100000, $previewNetwork);
         $range = (int) $range;
         $recentOrders = $pdo->query('SELECT o.*, u.name AS user_name, u.email AS user_email FROM orders o JOIN users u ON u.id = o.user_id ORDER BY o.id DESC LIMIT 8')->fetchAll();
         $recentUsers = $pdo->query('SELECT id, name, email, phone, status, created_at FROM users ORDER BY id DESC LIMIT 6')->fetchAll();
@@ -42,6 +49,10 @@ final class DashboardController extends Controller
             'lastSync' => CatalogueService::lastSync(),
             'stale' => OrderService::stalePendingReport(),
             'lastReconcile' => Settings::get('last_reconcile_at'),
+            'airtimeEnabled' => $airtimeEnabled,
+            'airtimeEnabledNetworks' => $enabledAirtime,
+            'airtimeExample' => $airtimeExample,
+            'airtimeDiscountLabel' => PricingService::airtimeDiscountLabel(),
         ], 'layouts/admin');
     }
 }

@@ -1,6 +1,7 @@
 <?php
 use App\Core\Money;
 $siteName = $settings['site_name'] ?? 'Khaleefah Reload';
+$isAirtime = ($order['service'] ?? 'data') === 'airtime';
 ?>
 <div class="receipt" id="receipt">
   <div class="receipt-head">
@@ -20,10 +21,15 @@ $siteName = $settings['site_name'] ?? 'Khaleefah Reload';
     <dt>Merchant reference</dt><dd><?= e($order['merchant_ref']) ?></dd>
     <dt>Date</dt><dd><?= e(format_dt($order['created_at'])) ?> (<?= e($settings['timezone'] ?? 'Africa/Lagos') ?>)</dd>
     <dt>Customer</dt><dd><?= e($user['name'] ?? '') ?> · <?= e($user['email'] ?? '') ?></dd>
-    <dt>Service</dt><dd>Mobile Data · <?= e($order['network_name']) ?></dd>
-    <dt>Plan</dt><dd><?= e($order['plan_name']) ?> (<?= e($order['allowance']) ?>, <?= e($order['validity']) ?>)</dd>
+    <dt>Service</dt><dd><?= $isAirtime ? 'Airtime Recharge' : 'Mobile Data' ?> · <?= e($order['network_name']) ?></dd>
+    <?php if ($isAirtime): ?>
+      <dt>Recharge value</dt><dd><?= e(Money::format((int) ($order['face_value_kobo'] ?? 0))) ?></dd>
+      <dt>Discount</dt><dd>−<?= e(Money::format((int) ($order['face_value_kobo'] ?? 0) - (int) $order['amount_kobo'])) ?></dd>
+    <?php else: ?>
+      <dt>Plan</dt><dd><?= e($order['plan_name']) ?> (<?= e($order['allowance']) ?>, <?= e($order['validity']) ?>)</dd>
+    <?php endif; ?>
     <dt>Recipient</dt><dd><?= e($order['recipient']) ?></dd>
-    <dt>Amount</dt><dd style="font-size:1.15rem"><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
+    <dt>Amount charged</dt><dd style="font-size:1.15rem"><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
     <dt>Wallet debit</dt><dd><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
     <?php if (!empty($order['refunded_at'])): ?>
       <dt>Refund</dt><dd>+<?= e(Money::format((int) $order['amount_kobo'])) ?> credited back on <?= e(format_dt($order['refunded_at'])) ?></dd>

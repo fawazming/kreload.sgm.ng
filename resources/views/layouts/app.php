@@ -57,6 +57,7 @@ $isAdminArea = str_starts_with($currentPath, '/admin');
         <?php else: ?>
           <a class="<?= $currentPath === '/dashboard' ? 'active' : '' ?>" href="<?= e(url('/dashboard')) ?>">Dashboard</a>
           <a class="<?= str_starts_with($currentPath, '/buy-data') ? 'active' : '' ?>" href="<?= e(url('/buy-data')) ?>">Buy data</a>
+          <a class="<?= str_starts_with($currentPath, '/buy-airtime') ? 'active' : '' ?>" href="<?= e(url('/buy-airtime')) ?>">Buy airtime</a>
           <a class="<?= $currentPath === '/wallet' ? 'active' : '' ?>" href="<?= e(url('/wallet')) ?>">Wallet</a>
           <a class="<?= str_starts_with($currentPath, '/orders') ? 'active' : '' ?>" href="<?= e(url('/orders')) ?>">Orders</a>
           <a class="<?= $currentPath === '/transactions' ? 'active' : '' ?>" href="<?= e(url('/transactions')) ?>">Transactions</a>
@@ -70,6 +71,7 @@ $isAdminArea = str_starts_with($currentPath, '/admin');
       <?php else: ?>
         <a class="<?= $currentPath === '/' ? 'active' : '' ?>" href="<?= e(url('/')) ?>">Home</a>
         <a class="<?= str_starts_with($currentPath, '/buy-data') ? 'active' : '' ?>" href="<?= e(url('/buy-data')) ?>">Buy data</a>
+        <a class="<?= str_starts_with($currentPath, '/buy-airtime') ? 'active' : '' ?>" href="<?= e(url('/buy-airtime')) ?>">Buy airtime</a>
         <a href="<?= e(url('/login')) ?>">Sign in</a>
         <a class="nav-cta" href="<?= e(url('/register')) ?>">Create account</a>
       <?php endif; ?>

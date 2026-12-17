@@ -1,5 +1,6 @@
 <?php
 use App\Core\Money;
+$isAirtime = ($order['service'] ?? 'data') === 'airtime';
 $pretty = '';
 if (!empty($order['provider_response'])) {
     $decoded = json_decode((string) $order['provider_response'], true);
@@ -16,9 +17,14 @@ if (!empty($order['provider_response'])) {
     <h2>Details</h2>
     <dl class="kv">
       <dt>Status</dt><dd><span class="badge <?= e(status_class($order['status'])) ?>"><?= e(status_label($order['status'])) ?></span></dd>
-      <dt>Service</dt><dd><?= e(ucfirst($order['service'])) ?> · <?= e($order['network_name']) ?></dd>
-      <dt>Plan</dt><dd><?= e($order['plan_name']) ?> (ID <?= e($order['plan_id']) ?>)</dd>
-      <dt>Allowance / validity</dt><dd><?= e($order['allowance']) ?> · <?= e($order['validity']) ?></dd>
+      <dt>Service</dt><dd><?= $isAirtime ? 'Airtime recharge' : 'Mobile data' ?> · <?= e($order['network_name']) ?></dd>
+      <dt><?= $isAirtime ? 'Recharge' : 'Plan' ?></dt><dd><?= e($order['plan_name']) ?><?php if (!$isAirtime): ?> (ID <?= e($order['plan_id']) ?>)<?php endif; ?></dd>
+      <?php if ($isAirtime): ?>
+        <dt>Recharge value</dt><dd><?= e(Money::format((int) ($order['face_value_kobo'] ?? 0))) ?></dd>
+        <dt>Discount</dt><dd>−<?= e(Money::format((int) ($order['face_value_kobo'] ?? 0) - (int) $order['amount_kobo'])) ?></dd>
+      <?php else: ?>
+        <dt>Allowance / validity</dt><dd><?= e($order['allowance']) ?> · <?= e($order['validity']) ?></dd>
+      <?php endif; ?>
       <dt>Recipient</dt><dd><?= e($order['recipient']) ?></dd>
       <dt>Customer paid</dt><dd><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
       <dt>Provider cost</dt><dd><?= e(Money::format((int) $order['provider_cost_kobo'])) ?></dd>

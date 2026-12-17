@@ -18,8 +18,20 @@ $m = $metrics;
 <div class="grid grid-4 section">
   <div class="stat"><div class="label">Pending / review</div><div class="value"><?= (int) $m['pending'] ?></div></div>
   <div class="stat"><div class="label">Failed / reversed</div><div class="value"><?= (int) $m['failed'] ?></div></div>
-  <div class="stat"><div class="label">Rivo funding (range)</div><div class="value"><?= e(Money::format((int) $m['funding_range_kobo'])) ?></div></div>
+  <div class="stat"><div class="label">Rivo funding (range)</div><div class="value"><?= e(Money::format((int) $m['funding_range_kobo'])) ?></div><div class="tiny muted">Airtime (<?= (int) $m['airtime_orders_range'] ?> orders): <?= e(Money::format((int) $m['airtime_sales_range_kobo'])) ?></div></div>
   <div class="stat"><div class="label">Catalogue last sync</div><div class="value" style="font-size:1rem"><?= $lastSync ? e(format_dt($lastSync['created_at'], 'M j, g:i A')) : 'Never' ?></div><div class="tiny muted"><a href="<?= e(url('/admin/catalogue')) ?>">Manage catalogue</a></div></div>
+</div>
+
+<div class="card section" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;border-color:var(--lime);background:var(--cream)">
+  <div>
+    <h2 style="margin:0 0 .2rem">Airtime recharge offer</h2>
+    <?php if (!empty($airtimeEnabled)): ?>
+      <p class="muted" style="margin:0">Current discount: <strong><?= e($airtimeDiscountLabel) ?></strong> · Example: pay <strong><?= e(Money::format((int) $airtimeExample['charge_kobo'])) ?></strong> for a <strong><?= e(Money::format((int) $airtimeExample['face_value_kobo'])) ?></strong> recharge · <?= count((array) ($airtimeEnabledNetworks ?? [])) ?> network(s) enabled.</p>
+    <?php else: ?>
+      <p class="muted" style="margin:0">Airtime recharge is currently disabled. Enable it and set the discount, limits and networks.</p>
+    <?php endif; ?>
+  </div>
+  <a class="btn btn-lime" href="<?= e(url('/admin/airtime')) ?>">Customize airtime pricing</a>
 </div>
 
 <?php if ($stale['count'] > 0): ?>

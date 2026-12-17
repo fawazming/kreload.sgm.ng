@@ -1,7 +1,15 @@
 <?php
 use App\Core\Money;
 $status = $order['status'];
-$banner = match ($status) {
+$isAirtime = ($order['service'] ?? 'data') === 'airtime';
+$banner = $isAirtime ? match ($status) {
+    'successful' => ['card-cream', '✅ Recharge confirmed', 'The provider confirmed your airtime recharge was delivered successfully.'],
+    'pending' => ['card', '⏳ Recharge pending', 'We have submitted your airtime recharge to the provider and it is still processing. We will re-check automatically — please do not buy again.'],
+    'unknown' => ['card', '🔎 Recharge under review', 'The provider has not returned a final result yet (for example after a timeout). Your recharge will be rechecked; you will not be charged twice.'],
+    'failed' => ['card', '❌ Recharge failed — refunded', 'The provider could not complete this airtime recharge. The amount was returned to your wallet.'],
+    'reversed' => ['card', '↩ Recharge reversed — refunded', 'The provider reversed this airtime recharge and the amount was returned to your wallet.'],
+    default => ['card', 'Recharge created', 'Your airtime recharge is being processed.'],
+} : match ($status) {
     'successful' => ['card-cream', '✅ Purchase confirmed', 'The provider confirmed your data bundle was delivered successfully.'],
     'pending' => ['card', '⏳ Order pending', 'We have submitted your order to the provider and it is still processing. We will re-check automatically — please do not buy again.'],
     'unknown' => ['card', '🔎 Order under review', 'The provider has not returned a final result yet (for example after a timeout). Your order will be rechecked; you will not be charged twice.'],
@@ -28,11 +36,17 @@ $banner = match ($status) {
     <h3>Order details</h3>
     <dl class="kv">
       <dt>Status</dt><dd><span class="badge <?= e(status_class($status)) ?>"><?= e(status_label($status)) ?></span></dd>
-      <dt>Plan</dt><dd><?= e($order['plan_name']) ?> (ID <?= e($order['plan_id']) ?>)</dd>
+      <dt>Service</dt><dd><?= $isAirtime ? 'Airtime recharge' : 'Mobile data' ?></dd>
+      <dt><?= $isAirtime ? 'Recharge' : 'Plan' ?></dt><dd><?= e($order['plan_name']) ?><?php if (!$isAirtime): ?> (ID <?= e($order['plan_id']) ?>)<?php endif; ?></dd>
       <dt>Network</dt><dd><?= e($order['network_name']) ?></dd>
-      <dt>Allowance / validity</dt><dd><?= e($order['allowance']) ?> · <?= e($order['validity']) ?></dd>
+      <?php if ($isAirtime): ?>
+        <dt>Recharge value</dt><dd><?= e(Money::format((int) ($order['face_value_kobo'] ?? 0))) ?></dd>
+        <dt>Discount</dt><dd>−<?= e(Money::format((int) ($order['face_value_kobo'] ?? 0) - (int) $order['amount_kobo'])) ?></dd>
+      <?php else: ?>
+        <dt>Allowance / validity</dt><dd><?= e($order['allowance']) ?> · <?= e($order['validity']) ?></dd>
+      <?php endif; ?>
       <dt>Recipient</dt><dd><?= e($order['recipient']) ?></dd>
-      <dt>Amount</dt><dd><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
+      <dt>Amount charged</dt><dd><?= e(Money::format((int) $order['amount_kobo'])) ?></dd>
       <dt>Merchant ref</dt><dd><?= e($order['merchant_ref']) ?></dd>
       <?php if (!empty($order['provider_reference'])): ?>
         <dt>Provider ref</dt><dd><?= e($order['provider_reference']) ?></dd>

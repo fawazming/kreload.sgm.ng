@@ -45,6 +45,16 @@ final class Settings
             'min_purchase_naira' => '0',
             'max_purchase_naira' => '0',
 
+            // Airtime recharge (GladTidings /api/topup/). Default: flat ₦1 off (pay ₦999 for ₦1,000).
+            'airtime_enabled' => '1',
+            'airtime_discount_type' => 'flat',
+            'airtime_discount_value' => '1',
+            'airtime_min_naira' => '50',
+            'airtime_max_naira' => '50000',
+            'airtime_default_naira' => '100',
+            'airtime_enabled_networks' => '1,2,3,6',
+            'airtime_type' => 'VTU',
+
             // GladTidings provider
             'provider_name' => 'GladTidings Infrastructure',
             'provider_mode' => Env::bool('GLADTIDINGS_MOCK', false) ? 'mock' : 'live',
@@ -55,6 +65,8 @@ final class Settings
             'gladtidings_data_plans_path' => (string) Env::get('GLADTIDINGS_DATA_PLANS_PATH', '/api/services/'),
             'gladtidings_data_purchase_path' => (string) Env::get('GLADTIDINGS_DATA_PURCHASE_PATH', '/api/data/'),
             'gladtidings_data_status_path' => (string) Env::get('GLADTIDINGS_DATA_STATUS_PATH', '/api/data/requery/'),
+            'gladtidings_airtime_purchase_path' => (string) Env::get('GLADTIDINGS_AIRTIME_PURCHASE_PATH', '/api/topup/'),
+            'gladtidings_airtime_status_path' => (string) Env::get('GLADTIDINGS_AIRTIME_STATUS_PATH', '/api/topup/'),
             'gladtidings_wallet_path' => (string) Env::get('GLADTIDINGS_WALLET_PATH', '/api/v2/Wallet_summary/'),
             'gladtidings_user_path' => (string) Env::get('GLADTIDINGS_USER_PATH', '/api/user/'),
             'gladtidings_connect_timeout' => (string) Env::get('GLADTIDINGS_CONNECT_TIMEOUT', '10'),
