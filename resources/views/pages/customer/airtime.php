@@ -75,7 +75,7 @@ $sample = $sampleQuote ?? null;
       <dt>Discount</dt><dd><strong><?= e($discountLabel) ?></strong> deducted from the face value.</dd>
       <dt>You pay</dt><dd>Face value minus the discount. Example: <strong>pay ₦999 for a ₦1,000 recharge</strong> with the default ₦1 discount.</dd>
       <dt>Wallet debit</dt><dd>Your wallet is debited once, only after you confirm. Failed recharges are refunded exactly once.</dd>
-      <dt>Delivery</dt><dd>Confirmed from GladTidings' verified top-up response; uncertain results are requeried automatically.</dd>
+      <dt>Delivery</dt><dd>Confirmed by the network's verified top-up response; uncertain results are requeried automatically.</dd>
     </dl>
     <p class="hint">Offer and limits are configured by the <?= e($settings['site_name'] ?? 'Khaleefah Reload') ?> admin.</p>
   </div>
