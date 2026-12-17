@@ -1,0 +1,21 @@
+{
+  "name": "khaleefah/reload",
+  "description": "Khaleefah Reload — VTU & digital subscriptions platform (PHP + SQLite)",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-curl": "*",
+    "ext-json": "*",
+    "ext-mbstring": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "App\\": "app/"
+    },
+    "files": ["app/Core/helpers.php"]
+  },
+  "scripts": {
+    "test": "php tests/run.php"
+  }
+}

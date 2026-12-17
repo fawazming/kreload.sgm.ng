@@ -1,0 +1,16 @@
+/.env
+/vendor/
+/storage/database/*.sqlite
+/storage/database/*.sqlite-*
+/storage/database/*.sqlite-wal
+/storage/database/*.sqlite-shm
+/storage/logs/*
+/storage/cache/*
+/storage/backups/*
+!/storage/logs/.gitkeep
+!/storage/cache/.gitkeep
+!/storage/backups/.gitkeep
+/storage/database/.gitkeep
+.idea/
+.vscode/
+*.log

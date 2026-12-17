@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Support;
+
+use App\Core\Database;
+use App\Core\Env;
+
+final class Settings
+{
+    private static ?array $cache = null;
+
+    public static function defaults(): array
+    {
+        return [
+            'site_name' => (string) Env::get('APP_NAME', 'Khaleefah Reload'),
+            'tagline' => 'Stay Connected. Stay Reloaded.',
+            'logo' => '/assets/img/logo.png',
+            'favicon' => '/assets/img/favicon.png',
+            'brand_ink' => '#191917',
+            'brand_lime' => '#C4F241',
+            'brand_paper' => '#FBFAF6',
+            'brand_cream' => '#F3FDD9',
+            'brand_muted' => '#77786F',
+            'brand_border' => '#E7E8DF',
+            'support_email' => '',
+            'support_phone' => '',
+            'support_whatsapp' => '',
+            'currency' => (string) Env::get('APP_CURRENCY', 'NGN'),
+            'timezone' => (string) Env::get('APP_TIMEZONE', 'Africa/Lagos'),
+            'maintenance_mode' => '0',
+            'registration_enabled' => '1',
+            'guest_browse' => '1',
+            'global_markup_percent' => '10',
+            'network_markups' => '{}',
+            'catalogue_cache_minutes' => '360',
+            'reconcile_interval_minutes' => '10',
+            'reconcile_max_age_minutes' => '180',
+            'data_enabled' => '1',
+            'enabled_networks' => '1,2,3,4',
+            'min_funding_naira' => '100',
+            'max_funding_naira' => '500000',
+            'launch_plan_id' => '265',
+            'featured_plan_ids' => '265',
+            'min_purchase_naira' => '0',
+            'max_purchase_naira' => '0',
+
+            // GladTidings provider
+            'provider_name' => 'GladTidings Infrastructure',
+            'provider_mode' => Env::bool('GLADTIDINGS_MOCK', false) ? 'mock' : 'live',
+            'gladtidings_enabled' => Env::bool('GLADTIDINGS_ENABLED', true) ? '1' : '0',
+            'gladtidings_base_url' => (string) Env::get('GLADTIDINGS_BASE_URL', 'https://www.gladtidingsdata.com'),
+            'gladtidings_api_token' => (string) Env::get('GLADTIDINGS_API_TOKEN', ''),
+            'gladtidings_auth_scheme' => (string) Env::get('GLADTIDINGS_AUTH_SCHEME', 'token'),
+            'gladtidings_data_plans_path' => (string) Env::get('GLADTIDINGS_DATA_PLANS_PATH', '/api/services/'),
+            'gladtidings_data_purchase_path' => (string) Env::get('GLADTIDINGS_DATA_PURCHASE_PATH', '/api/data/'),
+            'gladtidings_data_status_path' => (string) Env::get('GLADTIDINGS_DATA_STATUS_PATH', '/api/data/requery/'),
+            'gladtidings_wallet_path' => (string) Env::get('GLADTIDINGS_WALLET_PATH', '/api/v2/Wallet_summary/'),
+            'gladtidings_user_path' => (string) Env::get('GLADTIDINGS_USER_PATH', '/api/user/'),
+            'gladtidings_connect_timeout' => (string) Env::get('GLADTIDINGS_CONNECT_TIMEOUT', '10'),
+            'gladtidings_timeout' => (string) Env::get('GLADTIDINGS_TIMEOUT', '30'),
+            'gladtidings_ported_number' => '1',
+            'provider_price_source' => (string) Env::get('GLADTIDINGS_PRICE_SOURCE', 'api_price'),
+
+            // Rivo payment gateway
+            'rivo_enabled' => Env::bool('RIVO_ENABLED', true) ? '1' : '0',
+            'rivo_base_url' => (string) Env::get('RIVO_BASE_URL', 'https://rivo.rayyantech.com.ng/'),
+            'rivo_api_key' => (string) Env::get('RIVO_API_KEY', ''),
+            'rivo_webhook_secret' => (string) Env::get('RIVO_WEBHOOK_SECRET', ''),
+
+            // Telegram notifications
+            'telegram_enabled' => Env::bool('TELEGRAM_ENABLED', false) ? '1' : '0',
+            'telegram_bot_token' => (string) Env::get('TELEGRAM_BOT_TOKEN', ''),
+            'telegram_chat_id' => (string) Env::get('TELEGRAM_CHAT_ID', ''),
+            'telegram_events' => json_encode(['new_user', 'wallet_funded', 'order_successful', 'order_failed', 'support_ticket']),
+        ];
+    }
+
+    private static function load(): array
+    {
+        if (self::$cache !== null) return self::$cache;
+        self::$cache = self::defaults();
+        try {
+            $rows = Database::pdo()->query('SELECT setting_key, setting_value FROM settings')->fetchAll();
+            foreach ($rows as $r) {
+                if ($r['setting_value'] !== null) self::$cache[$r['setting_key']] = $r['setting_value'];
+            }
+        } catch (\Throwable) {
+            // Database may not be migrated yet; fall back to defaults.
+        }
+        return self::$cache;
+    }
+
+    public static function get(string $key, mixed $default = null): mixed
+    {
+        $all = self::load();
+        return $all[$key] ?? $default;
+    }
+
+    public static function bool(string $key, bool $default = false): bool
+    {
+        $v = self::get($key);
+        if ($v === null || $v === '') return $default;
+        return filter_var($v, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    public static function all(): array
+    {
+        return self::load();
+    }
+
+    public static function set(string $key, mixed $value): void
+    {
+        $stmt = Database::pdo()->prepare('INSERT INTO settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at');
+        $stmt->execute([$key, $value === null ? '' : (string) $value, Database::now()]);
+        $all = self::load();
+        $all[$key] = $value === null ? '' : (string) $value;
+        self::$cache = $all;
+    }
+
+    public static function setMany(array $pairs): void
+    {
+        Database::transaction(function () use ($pairs) {
+            foreach ($pairs as $k => $v) self::set($k, $v);
+        });
+    }
+
+    public static function resetCache(): void { self::$cache = null; }
+
+    public static function isSecretConfigured(string $key): bool
+    {
+        $v = (string) self::get($key, '');
+        return trim($v) !== '';
+    }
+
+    public static function events(): array
+    {
+        $decoded = json_decode((string) self::get('telegram_events', '[]'), true);
+        return is_array($decoded) ? $decoded : [];
+    }
+}

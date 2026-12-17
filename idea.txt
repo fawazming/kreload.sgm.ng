@@ -1,0 +1,5 @@
+DOCUMENTATION https://documenter.getpostman.com/view/12539770/2sBYHYud6q
+
+Follow the .md direction.
+
+Use RiVO pay and Telegram notification, all customizable from admin settings
