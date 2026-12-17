@@ -54,6 +54,7 @@ return static function (Router $router): void {
 
     // Admin
     $router->get('/admin', [Admin\DashboardController::class, 'index'], ['admin']);
+    $router->post('/admin/server-ip/refresh', [Admin\DashboardController::class, 'refreshServerIp'], ['admin']);
     $router->get('/admin/users', [Admin\UserController::class, 'index'], ['admin']);
     $router->get('/admin/users/{id}', [Admin\UserController::class, 'show'], ['admin']);
     $router->post('/admin/users/{id}/wallet', [Admin\UserController::class, 'adjustWallet'], ['admin']);

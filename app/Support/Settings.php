@@ -55,6 +55,13 @@ final class Settings
             'airtime_enabled_networks' => '1,2,3,6',
             'airtime_type' => 'VTU',
 
+            // Cached public egress IP confirmed from independent IP checkers (GladTidings whitelist aid).
+            'server_public_ip' => '',
+            'server_public_ip_checked_at' => '',
+            'server_public_ip_sources' => '0',
+            'server_public_ip_last_attempt_at' => '',
+            'server_public_ip_last_error' => '',
+
             // GladTidings provider
             'provider_name' => 'GladTidings Infrastructure',
             'provider_mode' => Env::bool('GLADTIDINGS_MOCK', false) ? 'mock' : 'live',

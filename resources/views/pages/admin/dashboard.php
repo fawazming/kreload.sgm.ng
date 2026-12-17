@@ -22,6 +22,31 @@ $m = $metrics;
   <div class="stat"><div class="label">Catalogue last sync</div><div class="value" style="font-size:1rem"><?= $lastSync ? e(format_dt($lastSync['created_at'], 'M j, g:i A')) : 'Never' ?></div><div class="tiny muted"><a href="<?= e(url('/admin/catalogue')) ?>">Manage catalogue</a></div></div>
 </div>
 
+<div class="card section" style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap">
+  <div>
+    <h2 style="margin:0 0 .2rem">Server outbound IP</h2>
+    <?php if (!empty($serverIp['ip'])): ?>
+      <div style="font-size:1.5rem;font-weight:800;letter-spacing:.02em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"><?= e($serverIp['ip']) ?></div>
+      <p class="muted small" style="margin:.35rem 0 0">
+        <?php if (!empty($serverIp['error'])): ?>
+          <span style="color:var(--warning)">Latest refresh could not confirm the current address — showing the last confirmed IP.</span>
+        <?php else: ?>
+          Confirmed by <?= (int) ($serverIp['sources'] ?? 0) ?> independent IP checkers.
+        <?php endif; ?>
+        Public IPv4 this server uses for GladTidings API requests. Last confirmed: <?= e(format_dt((string) ($serverIp['checked_at'] ?? ''))) ?>.
+      </p>
+      <p class="tiny muted" style="margin:.35rem 0 0">Whitelist this IPv4 with GladTidings. Do not use Cloudflare edge IPs or customer browser IPs. If your host also routes outbound traffic over IPv6, whitelist that address separately.</p>
+    <?php else: ?>
+      <div class="flash flash-warning" style="margin:0 0 .5rem">Could not confirm the server's public outbound IPv4. <?= e((string) ($serverIp['error'] ?? '')) ?></div>
+      <p class="tiny muted" style="margin:0">Click <strong>Refresh IP</strong> to retry, or check manually on the server with <code>curl -4 -s https://api.ipify.org</code>.</p>
+    <?php endif; ?>
+  </div>
+  <form method="post" action="<?= e(url('/admin/server-ip/refresh')) ?>">
+    <?= csrf_field() ?>
+    <button class="btn btn-sm btn-outline" type="submit">Refresh IP</button>
+  </form>
+</div>
+
 <div class="card section" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;border-color:var(--lime);background:var(--cream)">
   <div>
     <h2 style="margin:0 0 .2rem">Airtime recharge offer</h2>

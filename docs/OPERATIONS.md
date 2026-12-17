@@ -19,6 +19,8 @@
 9. Services & policies: set funding/order limits, enable networks, support contacts, maintenance off. Optional maintenance mode blocks storefront (admins and `/login` stay reachable) with HTTP 503.
 10. Configure cron for reconcile, sync, backup. Test a small Rivo funding (if live) and verify Telegram alert. Use Mock mode for a safe end-to-end data and airtime rehearsal.
 
+GladTidings IP allowlisting: the **Admin dashboard** shows a **Server outbound IP** card with the server's current confirmed public IPv4 (at least two independent IP checkers must agree; result is cached for 10 minutes and can be refreshed). Whitelist that IPv4 with GladTidings. Do not whitelist Cloudflare edge IPs, local LAN IPs or customer browser IPs; if the host also routes outbound API traffic over IPv6, check and whitelist that separately.
+
 ## Markup precedence
 
 1. Per-plan **fixed retail price**

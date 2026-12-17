@@ -15,6 +15,7 @@ use App\Services\PaymentService;
 use App\Services\PricingService;
 use App\Services\Provider\GladTidingsProvider;
 use App\Services\Provider\ProviderResult;
+use App\Services\ServerIpService;
 use App\Services\WalletService;
 use App\Support\Audit;
 use App\Support\Settings;
@@ -593,7 +594,102 @@ test('airtime timeout after submission is uncertain (unknown), not failed, with 
     assert_same(1, count($calls), 'Never auto-retry ambiguous airtime purchases');
 });
 
-echo "\n[6] Rivo payment gateway (mocked HTTP)\n";
+echo "\n[6] Server outbound IP detection (admin dashboard)\n";
+
+test('server outbound IP requires agreement of at least two IP checkers', function () {
+    $ok = ServerIpService::resolveObservations([
+        'api.ipify.org' => '102.88.110.45',
+        'ifconfig.me' => "102.88.110.45\n",
+        'icanhazip.com' => '203.0.113.10',
+    ]);
+    assert_true($ok['confirmed']);
+    assert_same('102.88.110.45', $ok['ip']);
+    assert_same(2, $ok['sources']);
+
+    $disagree = ServerIpService::resolveObservations([
+        'api.ipify.org' => '102.88.110.45',
+        'ifconfig.me' => '203.0.113.10',
+        'icanhazip.com' => 'not-an-ip',
+    ]);
+    assert_true(!$disagree['confirmed'], 'Single source without agreement is not confirmed');
+    assert_same('', $disagree['ip']);
+    assert_same(1, $disagree['sources']);
+    assert_same('102.88.110.45', $disagree['candidate']);
+
+    $none = ServerIpService::resolveObservations(['a' => 'Invalid', 'b' => '', 'c' => '999.1.1.1']);
+    assert_true(!$none['confirmed']);
+    assert_same('', $none['ip']);
+    assert_same(0, $none['sources']);
+});
+
+test('server outbound IP is confirmed, cached and preserves last confirmed IP on failed refresh', function () {
+    $reset = [
+        'server_public_ip' => '',
+        'server_public_ip_checked_at' => '',
+        'server_public_ip_sources' => '0',
+        'server_public_ip_last_attempt_at' => '',
+        'server_public_ip_last_error' => '',
+    ];
+    Settings::setMany($reset);
+
+    $calls = 0;
+    $first = ServerIpService::current(true, function () use (&$calls) {
+        $calls++;
+        return ['api.ipify.org' => '102.88.110.45', 'ifconfig.me' => '102.88.110.45', 'icanhazip.com' => '102.88.110.45'];
+    });
+    assert_same(1, $calls);
+    assert_true($first['confirmed']);
+    assert_same('102.88.110.45', $first['ip']);
+    assert_same(3, $first['sources']);
+    assert_same('', $first['error']);
+    assert_true($first['checked_at'] !== '');
+    assert_same('102.88.110.45', (string) Settings::get('server_public_ip'));
+
+    $cached = ServerIpService::current(false, function () use (&$calls) {
+        $calls++;
+        return ['api.ipify.org' => '203.0.113.1', 'ifconfig.me' => '203.0.113.1'];
+    });
+    assert_same(1, $calls, 'Cached IP is reused within the TTL');
+    assert_true($cached['confirmed']);
+    assert_same('102.88.110.45', $cached['ip']);
+    assert_same('', $cached['error']);
+
+    $stale = ServerIpService::current(true, fn() => ['api.ipify.org' => '203.0.113.1', 'ifconfig.me' => '203.0.113.2', 'icanhazip.com' => '']);
+    assert_true($stale['confirmed'], 'Last confirmed IP stays visible but flagged');
+    assert_same('102.88.110.45', $stale['ip']);
+    assert_true(str_contains($stale['error'], 'did not confirm'));
+    assert_same('102.88.110.45', (string) Settings::get('server_public_ip'));
+
+    Settings::setMany($reset);
+});
+
+test('server outbound IP does not store an unconfirmed bogus address', function () {
+    $reset = [
+        'server_public_ip' => '',
+        'server_public_ip_checked_at' => '',
+        'server_public_ip_sources' => '0',
+        'server_public_ip_last_attempt_at' => '',
+        'server_public_ip_last_error' => '',
+    ];
+    Settings::setMany($reset);
+
+    $none = ServerIpService::current(true, fn() => ['a' => 'not-an-ip', 'b' => '', 'c' => '999.403.1.1']);
+    assert_true(!$none['confirmed']);
+    assert_same('', $none['ip']);
+    assert_same('', $none['checked_at']);
+    assert_true(str_contains($none['error'], 'No IP checker'));
+    assert_same('', (string) Settings::get('server_public_ip'));
+
+    $single = ServerIpService::current(true, fn() => ['a' => '102.88.110.45', 'b' => '', 'c' => '']);
+    assert_true(!$single['confirmed'], 'One source alone is not confirmed');
+    assert_same('', $single['ip']);
+    assert_true(str_contains($single['error'], 'did not confirm'));
+    assert_same('', (string) Settings::get('server_public_ip'));
+
+    Settings::setMany($reset);
+});
+
+echo "\n[7] Rivo payment gateway (mocked HTTP)\n";
 
 Settings::set('rivo_enabled', '1');
 Settings::set('rivo_api_key', 'pgsk_test_abc.secret');
@@ -758,7 +854,7 @@ test('Telegram notifications only send when enabled and stay harmless when disab
     Settings::set('telegram_enabled', '0');
 });
 
-echo "\n[7] Reconcile summary\n";
+echo "\n[8] Reconcile summary\n";
 
 test('reconcile runs safely and returns summary', function () {
     $summary = OrderService::reconcile();

@@ -47,7 +47,7 @@ Without an admin created yet, run `php bin/create-admin.php --name="Admin" --ema
 - Immutable transaction history (credit/debit filter), support tickets, profile and password change.
 
 ### Admin panel (`/admin`)
-- Dashboard metrics (including airtime orders/sales), current airtime offer card with direct customization link, stale-pending alert, recent orders/users.
+- Dashboard metrics (including airtime orders/sales), a **Server outbound IP** card showing the current confirmed public IPv4 for GladTidings whitelisting (agreement of independent IP checkers, cached, refresh button), current airtime offer card with direct customization link, stale-pending alert, recent orders/users.
 - Customers: search/filter, suspend/reactivate, manual wallet credit/debit with mandatory reason and immutable ledger/audit entries, one-time password reset link generator.
 - Orders: search/filter, detail with sanitized provider diagnostics, timeline, ledger entries, manual requery for pending/unknown data or airtime orders.
 - Catalogue: sync from GladTidings (keeps last good copies, logs attempts), enable/disable plans, per-plan markup % or fixed retail price, refresh cached airtime network rates.
@@ -126,7 +126,7 @@ php tests/run.php
 
 The suite runs against a temporary SQLite database with **mock transports only** (never touches the production DB or live provider APIs). It covers authentication/RBAC/CSRF, logger redaction, launch plan 265, markup precedence, integer money helpers, immutable ledger and audit logs, insufficient funds, validation, idempotent purchases, duplicate submit, single refund, pending/unknown requery behaviour, provider request/auth/payload/timeout/malformed/non-2xx/status mapping/token redaction, Rivo create/reuse/verify/pending/success/amount mismatch/expired/errors and Telegram gating.
 
-Current result: **39 passed, 0 failed** (including airtime discount customization, ₦999-for-₦1,000 quoting, idempotent airtime orders, exactly-once refunds, pending requery, verified `/api/topup/` payload and `/api/topup/{id}` status check, and timeout-as-unknown handling).
+Current result: **42 passed, 0 failed** (including airtime discount customization, ₦999-for-₦1,000 quoting, idempotent airtime orders, exactly-once refunds, pending requery, verified `/api/topup/` payload and `/api/topup/{id}` status check, timeout-as-unknown handling, and server outbound IP confirmation/caching).
 
 ---
 

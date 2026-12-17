@@ -8,6 +8,7 @@ use App\Core\Database;
 use App\Services\CatalogueService;
 use App\Services\OrderService;
 use App\Services\PricingService;
+use App\Services\ServerIpService;
 use App\Support\Settings;
 
 final class DashboardController extends Controller
@@ -53,6 +54,20 @@ final class DashboardController extends Controller
             'airtimeEnabledNetworks' => $enabledAirtime,
             'airtimeExample' => $airtimeExample,
             'airtimeDiscountLabel' => PricingService::airtimeDiscountLabel(),
+            'serverIp' => ServerIpService::current(),
         ], 'layouts/admin');
+    }
+
+    public function refreshServerIp(): void
+    {
+        $result = ServerIpService::current(true);
+        if ($result['confirmed'] && $result['error'] === '') {
+            $this->flash('success', 'Server outbound IP confirmed: ' . $result['ip'] . ' (' . $result['sources'] . ' of 3 IP checkers agreed).');
+        } elseif ($result['confirmed']) {
+            $this->flash('warning', 'Could not confirm a current IP right now; showing last confirmed ' . $result['ip'] . '. ' . $result['error']);
+        } else {
+            $this->flash('error', 'Could not confirm the server outbound IP. ' . $result['error']);
+        }
+        $this->redirect('/admin');
     }
 }
