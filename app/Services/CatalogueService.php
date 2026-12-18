@@ -31,9 +31,238 @@ final class CatalogueService
         $featured = array_filter(array_map('trim', explode(',', (string) \App\Support\Settings::get('featured_plan_ids', '265'))));
         $source = (string) \App\Support\Settings::get('provider_price_source', 'api_price');
         $now = Database::now();
-        $upsert = $pdo->prepare('INSERT INTO data_plans
-            (provider_plan_id, network_id, network_name, plan_type, plan_name, allowance, validity, provider_price_kobo, retail_price_kobo, active, featured, sort_order, raw_json, last_synced_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+        $upsert = self::planUpsertStatement($pdo);
+        $count = 0;
+        $skip = 0;
+        Database::transaction(function () use ($groups, $upsert, $featured, $source, $now, &$count, &$skip) {
+            foreach ($groups as $group) {
+                if (!is_array($group)) continue;
+                $groupName = strtoupper(trim((string) ($group['name'] ?? '')));
+                foreach (($group['items'] ?? []) as $item) {
+                    if (!is_array($item)) continue;
+                    $row = self::buildPlanRow($item, $groupName, $source, $featured, $count);
+                    if ($row === null) { $skip++; continue; }
+                    self::executePlanUpsert($upsert, $row, $now);
+                    $count++;
+                }
+            }
+        });
+        // Recalculate retail prices with existing per-plan overrides preserved.
+        PricingService::recalculateAll();
+        self::applyPlanOverridesAfterSync();
+        $airtimeCount = self::syncAirtimeNetworks($result->data['airtime_percentages'] ?? []);
+        $msg = "Catalogue synced: {$count} plans imported" . ($skip ? ", {$skip} skipped" : '') . ($airtimeCount > 0 ? ", {$airtimeCount} airtime networks updated" : '') . '.';
+        self::logSync('success', $msg, $count);
+        return ['ok' => true, 'message' => $msg, 'count' => $count];
+    }
+
+    /**
+     * Parse comma/whitespace-separated provider plan codes/IDs.
+     *
+     * @return array{ids:array<int,string>,invalid:array<int,string>}
+     */
+    public static function parsePlanIds(string $raw): array
+    {
+        $tokens = preg_split('/[\s,]+/', trim($raw), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $ids = [];
+        $invalid = [];
+        foreach ($tokens as $token) {
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/', $token)) {
+                $invalid[$token] = $token;
+                continue;
+            }
+            $ids[$token] = $token;
+        }
+        return ['ids' => array_values($ids), 'invalid' => array_values($invalid)];
+    }
+
+    /**
+     * Import or refresh only the provider plans matching the given comma-separated codes/IDs.
+     *
+     * @return array{ok:bool,message:string,count:int,imported?:array<int,string>,missing?:array<int,string>}
+     */
+    public static function importPlanIds(string $raw, ?GladTidingsProvider $provider = null, ?string $category = null): array
+    {
+        if (strlen($raw) > 20000) {
+            return ['ok' => false, 'message' => 'Plan upload list is too long. Please upload at most 500 plan codes at a time.', 'count' => 0, 'imported' => [], 'missing' => []];
+        }
+        $parsed = self::parsePlanIds($raw);
+        if ($parsed['invalid']) {
+            $sample = implode(', ', array_slice($parsed['invalid'], 0, 10));
+            return ['ok' => false, 'message' => 'Invalid plan code(s): ' . $sample . '. Use letters, numbers, dots, dashes or underscores separated by commas.', 'count' => 0, 'imported' => [], 'missing' => []];
+        }
+        $ids = $parsed['ids'];
+        if (!$ids) {
+            return ['ok' => false, 'message' => 'Enter at least one plan code or ID separated by commas.', 'count' => 0, 'imported' => [], 'missing' => []];
+        }
+        if (count($ids) > 500) {
+            return ['ok' => false, 'message' => 'Too many plan codes in one upload (maximum 500).', 'count' => 0, 'imported' => [], 'missing' => []];
+        }
+        $provider = $provider ?? self::provider();
+        $result = $provider->getDataPlans();
+        if (!$result->success) {
+            $msg = 'Plan upload failed: ' . ($result->message ?: 'could not load the provider catalogue.');
+            self::logSync('failed', $msg, 0);
+            return ['ok' => false, 'message' => $msg, 'count' => 0, 'imported' => [], 'missing' => $ids];
+        }
+
+        $wanted = array_fill_keys($ids, true);
+        $featured = array_filter(array_map('trim', explode(',', (string) \App\Support\Settings::get('featured_plan_ids', '265'))));
+        $source = (string) \App\Support\Settings::get('provider_price_source', 'api_price');
+        $rows = [];
+        $order = 0;
+        foreach (($result->data['data_plans'] ?? []) as $group) {
+            if (!is_array($group)) continue;
+            $groupName = strtoupper(trim((string) ($group['name'] ?? '')));
+            foreach (($group['items'] ?? []) as $item) {
+                if (!is_array($item)) continue;
+                $row = self::buildPlanRow($item, $groupName, $source, $featured, $order);
+                $order++;
+                if ($row === null) continue;
+                if (!isset($wanted[$row['provider_plan_id']])) continue;
+                $rows[$row['provider_plan_id']] = $row;
+            }
+        }
+
+        if (!$rows) {
+            $msg = 'No plans matched those IDs in the provider catalogue.';
+            self::logSync('failed', $msg, 0);
+            return ['ok' => false, 'message' => $msg, 'count' => 0, 'imported' => [], 'missing' => $ids];
+        }
+
+        $now = Database::now();
+        $categoryOverride = $category !== null && trim($category) !== '' ? self::normalizeCategory($category) : null;
+        Database::transaction(function () use ($rows, $now, $categoryOverride) {
+            $upsert = self::planUpsertStatement(Database::pdo());
+            foreach ($rows as $row) self::executePlanUpsert($upsert, $row, $now);
+            if ($categoryOverride !== null) {
+                $catStmt = Database::pdo()->prepare('UPDATE data_plans SET category = ?, updated_at = ? WHERE provider_plan_id = ?');
+                foreach (array_keys($rows) as $providerPlanId) {
+                    $catStmt->execute([$categoryOverride, $now, (string) $providerPlanId]);
+                }
+            }
+        });
+        PricingService::recalculateAll();
+
+        $imported = array_map('strval', array_keys($rows));
+        $missing = array_values(array_diff($ids, $imported));
+        $msg = 'Uploaded ' . count($imported) . ' plan(s): ' . implode(', ', array_slice($imported, 0, 20)) . (count($imported) > 20 ? '…' : '');
+        if ($categoryOverride !== null) $msg .= ' into category ' . $categoryOverride;
+        if ($missing) $msg .= '. Not found at provider: ' . implode(', ', array_slice($missing, 0, 20)) . (count($missing) > 20 ? '…' : '');
+        $msg .= '.';
+        self::logSync('success', $msg, count($imported));
+        return ['ok' => true, 'message' => $msg, 'count' => count($imported), 'imported' => $imported, 'missing' => $missing];
+    }
+
+    /**
+     * Delete plans from the local catalogue by row id. Historical orders keep their own snapshots.
+     *
+     * @param array<int,mixed> $ids
+     */
+    public static function deletePlans(array $ids): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $v): bool => $v > 0)));
+        if (!$ids) return 0;
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = Database::pdo()->prepare("DELETE FROM data_plans WHERE id IN ($placeholders)");
+        $stmt->execute($ids);
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Bulk-assign a category to selected plan row ids.
+     *
+     * @param array<int,mixed> $ids
+     */
+    public static function categorizePlans(array $ids, string $category): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $v): bool => $v > 0)));
+        if (!$ids) return 0;
+        $category = self::normalizeCategory($category);
+        $now = Database::now();
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = Database::pdo()->prepare("UPDATE data_plans SET category = ?, updated_at = ? WHERE id IN ($placeholders)");
+        $stmt->execute(array_merge([$category, $now], $ids));
+        return $stmt->rowCount();
+    }
+
+    /** Default suggested categories plus any custom categories already assigned in the catalogue. */
+    public static function categories(): array
+    {
+        $rows = Database::pdo()->query("SELECT DISTINCT category FROM data_plans WHERE TRIM(category) <> '' ORDER BY category COLLATE NOCASE")->fetchAll(\PDO::FETCH_COLUMN);
+        $all = array_values(array_unique(array_merge(array_map('strval', $rows), ['Daily', 'Weekly', 'Monthly', 'Awoof', 'General'])));
+        usort($all, 'strcasecmp');
+        return $all;
+    }
+
+    /** Normalize an admin-entered category name; blank resets to General. */
+    public static function normalizeCategory(string $value): string
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', strip_tags($value)) ?? '');
+        $clean = function_exists('mb_substr') ? mb_substr($clean, 0, 60, 'UTF-8') : substr($clean, 0, 60);
+        return $clean === '' ? 'General' : $clean;
+    }
+
+    /** Infer a default category for a provider plan from its type, validity and name. */
+    public static function inferCategory(string $planType, string $validity, string $planName = ''): string
+    {
+        $type = strtoupper($planType);
+        $val = strtoupper(preg_replace('/\s+/', ' ', $validity) ?? $validity);
+        $name = strtoupper($planName);
+        if (str_contains($type, 'AWOOF') || str_contains($name, 'AWOOF')) return 'Awoof';
+        if (str_contains($val, 'WEEK') || preg_match('/\b7\s*DAYS?\b/', $val)) return 'Weekly';
+        if (str_contains($val, 'MONTH') || preg_match('/\b(28|29|30|31)\s*DAYS?\b/', $val)) return 'Monthly';
+        if (str_contains($val, 'DAY') || str_contains($val, '24H')) return 'Daily';
+        return 'General';
+    }
+
+    /** Build a normalized data_plans row from a provider catalogue item, or null if unusable. */
+    private static function buildPlanRow(array $item, string $groupName, string $source, array $featured, int $fallbackOrder): ?array
+    {
+        $planId = trim((string) ($item['dataplan_id'] ?? $item['id'] ?? ''));
+        if ($planId === '') return null;
+        $networkId = (int) ($item['network'] ?? 0);
+        $networkName = strtoupper(trim((string) ($item['plan_network'] ?? $groupName)));
+        if ($networkId === 0) $networkId = self::networkIdFromName($networkName);
+        // Provider price: configurable source, falls back to base plan_amount.
+        $providerNaira = $item[$source] ?? null;
+        if (!is_numeric($providerNaira) || (float) $providerNaira <= 0) $providerNaira = $item['plan_amount'] ?? 0;
+        $providerKobo = Money::nairaToKobo($providerNaira);
+        if ($providerKobo <= 0) return null;
+        $allowance = trim((string) ($item['plan'] ?? ''));
+        $validity = trim((string) ($item['month_validate'] ?? $item['validity'] ?? ''));
+        $planType = trim((string) ($item['plan_type'] ?? ''));
+        $planName = trim($networkName . ' ' . $allowance . ($planType !== '' ? ' — ' . $planType : ''));
+        $raw = $item;
+        unset($raw['client_ip']);
+        $dummy = [
+            'provider_price_kobo' => $providerKobo,
+            'fixed_price_kobo' => null,
+            'markup_percent' => null,
+            'network_id' => $networkId,
+        ];
+        return [
+            'provider_plan_id' => $planId,
+            'network_id' => $networkId,
+            'network_name' => $networkName,
+            'plan_type' => $planType,
+            'plan_name' => $planName,
+            'allowance' => $allowance,
+            'validity' => $validity,
+            'provider_price_kobo' => $providerKobo,
+            'retail_price_kobo' => PricingService::retailPrice($dummy),
+            'featured' => in_array($planId, $featured, true) ? 1 : 0,
+            'category' => self::inferCategory($planType, $validity, $planName),
+            'sort_order' => (int) ($item['id'] ?? $fallbackOrder),
+            'raw_json' => json_encode($raw, JSON_UNESCAPED_SLASHES),
+        ];
+    }
+
+    private static function planUpsertStatement(\PDO $pdo): \PDOStatement
+    {
+        return $pdo->prepare('INSERT INTO data_plans
+            (provider_plan_id, network_id, network_name, plan_type, plan_name, allowance, validity, provider_price_kobo, retail_price_kobo, active, featured, category, sort_order, raw_json, last_synced_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider_plan_id) DO UPDATE SET
                 network_id = excluded.network_id,
                 network_name = excluded.network_name,
@@ -47,54 +276,15 @@ final class CatalogueService
                 raw_json = excluded.raw_json,
                 last_synced_at = excluded.last_synced_at,
                 updated_at = excluded.updated_at');
-        $count = 0;
-        $skip = 0;
-        Database::transaction(function () use ($groups, $upsert, $featured, $source, $now, &$count, &$skip) {
-            foreach ($groups as $group) {
-                if (!is_array($group)) continue;
-                $groupName = strtoupper(trim((string) ($group['name'] ?? '')));
-                foreach (($group['items'] ?? []) as $item) {
-                    if (!is_array($item)) continue;
-                    $planId = (string) ($item['dataplan_id'] ?? $item['id'] ?? '');
-                    if ($planId === '') { $skip++; continue; }
-                    $networkId = (int) ($item['network'] ?? 0);
-                    $networkName = strtoupper(trim((string) ($item['plan_network'] ?? $groupName)));
-                    if ($networkId === 0) $networkId = self::networkIdFromName($networkName);
-                    // Provider price: configurable source, falls back to base plan_amount.
-                    $providerNaira = $item[$source] ?? null;
-                    if (!is_numeric($providerNaira) || (float) $providerNaira <= 0) $providerNaira = $item['plan_amount'] ?? 0;
-                    $providerKobo = Money::nairaToKobo($providerNaira);
-                    if ($providerKobo <= 0) { $skip++; continue; }
-                    $allowance = trim((string) ($item['plan'] ?? ''));
-                    $validity = trim((string) ($item['month_validate'] ?? $item['validity'] ?? ''));
-                    $planType = trim((string) ($item['plan_type'] ?? ''));
-                    $planName = trim($networkName . ' ' . $allowance . ($planType !== '' ? ' — ' . $planType : ''));
-                    $raw = $item;
-                    unset($raw['client_ip']);
-                    $dummy = [
-                        'provider_price_kobo' => $providerKobo,
-                        'fixed_price_kobo' => null,
-                        'markup_percent' => null,
-                        'network_id' => $networkId,
-                    ];
-                    $retail = PricingService::retailPrice($dummy);
-                    $upsert->execute([
-                        $planId, $networkId, $networkName, $planType, $planName, $allowance, $validity,
-                        $providerKobo, $retail, in_array($planId, $featured, true) ? 1 : 0,
-                        (int) ($item['id'] ?? $count),
-                        json_encode($raw, JSON_UNESCAPED_SLASHES), $now, $now, $now,
-                    ]);
-                    $count++;
-                }
-            }
-        });
-        // Recalculate retail prices with existing per-plan overrides preserved.
-        PricingService::recalculateAll();
-        self::applyPlanOverridesAfterSync();
-        $airtimeCount = self::syncAirtimeNetworks($result->data['airtime_percentages'] ?? []);
-        $msg = "Catalogue synced: {$count} plans imported" . ($skip ? ", {$skip} skipped" : '') . ($airtimeCount > 0 ? ", {$airtimeCount} airtime networks updated" : '') . '.';
-        self::logSync('success', $msg, $count);
-        return ['ok' => true, 'message' => $msg, 'count' => $count];
+    }
+
+    private static function executePlanUpsert(\PDOStatement $upsert, array $row, string $now): void
+    {
+        $upsert->execute([
+            $row['provider_plan_id'], $row['network_id'], $row['network_name'], $row['plan_type'], $row['plan_name'],
+            $row['allowance'], $row['validity'], $row['provider_price_kobo'], $row['retail_price_kobo'],
+            $row['featured'], $row['category'], $row['sort_order'], $row['raw_json'], $now, $now, $now,
+        ]);
     }
 
     /** Cache verified airtime cost rates from the public /api/services/ airtime_percentages list. */
@@ -178,15 +368,15 @@ final class CatalogueService
             ];
             $retail = PricingService::retailPrice($plan);
             $ins = $pdo->prepare('INSERT INTO data_plans
-                (provider_plan_id, network_id, network_name, plan_type, plan_name, allowance, validity, provider_price_kobo, retail_price_kobo, active, featured, sort_order, raw_json, last_synced_at, created_at, updated_at)
-                VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, 265, ?, ?, ?, ?)');
+                (provider_plan_id, network_id, network_name, plan_type, plan_name, allowance, validity, provider_price_kobo, retail_price_kobo, active, featured, category, sort_order, raw_json, last_synced_at, created_at, updated_at)
+                VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, 265, ?, ?, ?, ?)');
             $raw = [
                 'id' => 265, 'dataplan_id' => '265', 'network' => 1, 'plan_type' => 'MTN AWOOF',
                 'plan_network' => 'MTN', 'month_validate' => '1DAY', 'plan' => '10GB',
                 'plan_amount' => Money::toNairaString($baseKobo), 'api_price' => Money::toNairaString($providerKobo),
                 'source' => 'verified public catalogue / launch seed',
             ];
-            $ins->execute(['265', 'MTN', 'MTN AWOOF', 'MTN 10GB — AWOOF', '10GB', '1 Day', $providerKobo, $retail, json_encode($raw, JSON_UNESCAPED_SLASHES), $now, $now, $now]);
+            $ins->execute(['265', 'MTN', 'MTN AWOOF', 'MTN 10GB — AWOOF', '10GB', '1 Day', $providerKobo, $retail, 'Awoof', json_encode($raw, JSON_UNESCAPED_SLASHES), $now, $now, $now]);
             $s->execute(['265']);
             $existing = $s->fetch();
         } else {

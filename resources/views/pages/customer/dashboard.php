@@ -1,7 +1,21 @@
 <?php
 use App\Core\Money;
 $stats = $stats ?? [];
+$marquee = trim((string) ($marqueeText ?? ''));
+$whatsappUrl = trim((string) ($whatsappChannelUrl ?? ''));
+$whatsappLabel = trim((string) ($whatsappChannelLabel ?? '')) ?: 'Join our WhatsApp channel';
 ?>
+<?php if ($marquee !== ''): ?>
+<aside class="marquee-alert" role="region" aria-label="Announcement">
+  <span class="marquee-badge">Notice</span>
+  <div class="marquee-viewport">
+    <div class="marquee-track">
+      <span class="marquee-item"><?= e($marquee) ?></span>
+      <span class="marquee-item" aria-hidden="true"><?= e($marquee) ?></span>
+    </div>
+  </div>
+</aside>
+<?php endif; ?>
 <section class="balance-hero">
   <div>
     <div class="muted small">Wallet balance</div>
@@ -12,6 +26,7 @@ $stats = $stats ?? [];
     <a class="btn btn-lime" href="<?= e(url('/wallet')) ?>">Fund wallet</a>
     <a class="btn btn-outline" style="color:var(--paper);border-color:#55554d" href="<?= e(url('/buy-data')) ?>">Buy data</a>
     <?php if (!empty($airtimeEnabled)): ?><a class="btn btn-outline" style="color:var(--paper);border-color:#55554d" href="<?= e(url('/buy-airtime')) ?>">Buy airtime</a><?php endif; ?>
+    <?php if ($whatsappUrl !== ''): ?><a class="btn btn-whatsapp" href="<?= e($whatsappUrl) ?>" target="_blank" rel="noopener noreferrer"><?= e($whatsappLabel) ?></a><?php endif; ?>
   </div>
 </section>
 
@@ -79,6 +94,7 @@ $stats = $stats ?? [];
         <div class="plan-price" style="margin:.45rem 0"><?= e(Money::format((int) $plan['retail_price_kobo'])) ?></div>
         <div class="plan-tags">
           <span class="pill"><?= e($plan['allowance']) ?></span>
+          <span class="pill"><?= e(trim((string) ($plan['category'] ?? '')) ?: 'General') ?></span>
           <?php if ((int) $plan['featured'] === 1): ?><span class="pill pill-lime">Featured</span><?php endif; ?>
         </div>
         <a class="btn btn-sm btn-block" style="margin-top:.75rem" href="<?= e(url('/buy-data?network=' . (int) $plan['network_id'])) ?>">Buy now</a>

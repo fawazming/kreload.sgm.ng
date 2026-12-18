@@ -4,8 +4,8 @@
 
   // Prevent double-submit on forms marked data-once and show progress text.
   document.querySelectorAll('form[data-once]').forEach(function (form) {
-    form.addEventListener('submit', function () {
-      var btn = form.querySelector('button[type=submit]');
+    form.addEventListener('submit', function (e) {
+      var btn = (e && e.submitter) || form.querySelector('button[type=submit]');
       if (!btn) return;
       if (btn.dataset.busy === '1') { return; }
       // Let native validation run first.
@@ -18,11 +18,33 @@
     });
   });
 
-  // Confirmation prompts.
+  // Confirmation prompts (forms and individual submit buttons).
   document.querySelectorAll('form[data-confirm]').forEach(function (form) {
     form.addEventListener('submit', function (e) {
       if (!window.confirm(form.dataset.confirm)) e.preventDefault();
     });
+  });
+  document.querySelectorAll('button[data-confirm]').forEach(function (btn) {
+    btn.addEventListener('click', function (e) {
+      if (!window.confirm(btn.dataset.confirm)) e.preventDefault();
+    });
+  });
+
+  // Select-all checkboxes for bulk admin actions.
+  document.querySelectorAll('[data-select-all]').forEach(function (master) {
+    var group = master.dataset.selectAll;
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox][data-select-group="' + group + '"]'));
+    function syncMaster() {
+      var checked = boxes.filter(function (b) { return b.checked; }).length;
+      master.checked = boxes.length > 0 && checked === boxes.length;
+      master.indeterminate = checked > 0 && checked < boxes.length;
+    }
+    master.addEventListener('change', function () {
+      boxes.forEach(function (b) { b.checked = master.checked; });
+      syncMaster();
+    });
+    boxes.forEach(function (b) { b.addEventListener('change', syncMaster); });
+    syncMaster();
   });
 
   // Print buttons.

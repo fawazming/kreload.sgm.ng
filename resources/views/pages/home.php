@@ -3,6 +3,8 @@ use App\Core\Money;
 $netNames = $networkNames ?? [1 => 'MTN', 2 => 'Airtel', 3 => 'Glo', 4 => '9mobile'];
 $featured = $launchPlan ?? null;
 $flashDiscount = '';
+$whatsappUrl = trim((string) ($whatsappChannelUrl ?? ''));
+$whatsappLabel = trim((string) ($whatsappChannelLabel ?? '')) ?: 'Join our WhatsApp channel';
 ?>
 <section class="hero">
   <div>
@@ -16,6 +18,7 @@ $flashDiscount = '';
       <?php else: ?>
         <a class="btn btn-outline" href="<?= e(url('/register')) ?>">Create free account</a>
       <?php endif; ?>
+      <?php if ($whatsappUrl !== ''): ?><a class="btn btn-whatsapp" href="<?= e($whatsappUrl) ?>" target="_blank" rel="noopener noreferrer"><?= e($whatsappLabel) ?></a><?php endif; ?>
     </div>
     <p class="small muted" style="margin-top:.8rem">Secure wallet · Instant confirmation · Human support</p>
   </div>
@@ -83,6 +86,7 @@ $flashDiscount = '';
         <div class="plan-price" style="margin:.4rem 0"><?= e(Money::format((int) $plan['retail_price_kobo'])) ?></div>
         <div class="plan-tags">
           <span class="pill"><?= e($plan['allowance']) ?></span>
+          <span class="pill"><?= e(trim((string) ($plan['category'] ?? '')) ?: 'General') ?></span>
           <?php if ($plan['plan_type'] !== ''): ?><span class="pill"><?= e($plan['plan_type']) ?></span><?php endif; ?>
           <?php if ((int) $plan['featured'] === 1): ?><span class="pill pill-lime">Featured</span><?php endif; ?>
         </div>

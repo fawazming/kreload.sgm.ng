@@ -9,7 +9,7 @@
 ## First-run checklist
 
 1. Serve over HTTPS, document root = `public/`, `.env` has `APP_URL=https://...`, `APP_DEBUG=false`, `SESSION_SECURE=true`, a random `APP_KEY`.
-2. `php bin/install.php` or migrate + create admin.
+2. `php bin/install.php` or migrate + create admin. On an existing deployment after pulling an update, run `php bin/migrate.php` to apply new schema migrations before using new catalogue/category features.
 3. Settings → Provider: enter token, `Live` mode, `api_price` cost source, test connection.
 4. Settings → Rivo: enter API key, enable, test connection.
 5. Settings → Telegram: bot token + chat ID, enable, choose events, send test.
@@ -65,9 +65,17 @@ Airtime pricing does not use markup: customer charge = recharge face value minus
 ## Catalogue sync runbook
 
 - Admin Catalogue → **Sync plans from GladTidings** or `php bin/sync-catalogue.php`.
-- Plans are upserted by provider plan ID, preserving per-plan markup/fixed override and active state; launch plan 265 is kept active and featured. Prices recalculated after sync. Airtime network cost rates are upserted into `airtime_networks` from `airtime_percentages`.
+- Selective upload: in Admin Catalogue, paste comma-separated provider plan codes/IDs (e.g. `265, 266, 300`) and optionally choose a category. Only matching plans are imported/refreshed; unknown IDs are reported back.
+- Plans are upserted by provider plan ID, preserving per-plan markup/fixed override, active state and any admin-assigned category; launch plan 265 is kept active and featured. Prices recalculated after sync. Airtime network cost rates are upserted into `airtime_networks` from `airtime_percentages`.
+- Categorise per plan or select multiple plans and assign a category (Awoof/Daily/Weekly/Monthly/General or a custom name). Customers can filter the storefront by category; re-sync preserves category assignments.
+- Bulk delete removes only checked local catalogue rows, is audit-logged, and never alters historical order snapshots. Deleted plans can be re-imported by provider code/ID.
 - Failed sync keeps the last good catalogue and logs a warning in `catalogue_sync_logs`.
 - Disable risky or unavailable plans individually; disabled plans cannot be purchased even with a crafted request.
+
+## Customer dashboard alert and WhatsApp channel
+
+- Configure in Admin → Settings → Site & brand: enable the notification marquee and enter the alert text (up to 280 chars, plain text). It appears at the top of the customer dashboard and respects `prefers-reduced-motion`.
+- Add an `https://whatsapp.com/channel/...`, `https://chat.whatsapp.com/...` or `https://wa.me/...` URL and button label to show the **Join our WhatsApp channel** button on customer dashboards and the public home page. Leave blank to hide it; non-HTTPS/non-WhatsApp URLs are rejected on save.
 
 ## Backup, restore and maintenance
 

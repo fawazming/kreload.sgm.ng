@@ -30,10 +30,25 @@ final class DataController extends Controller
         $networks = array_values(array_filter($networks, fn($n) => isset($names[$n])));
         $selected = Request::int('network', 1);
         if (!in_array($selected, $networks, true)) $selected = $networks[0] ?? 1;
+        $category = Request::str('category');
+        $categories = [];
+        if ($networks) {
+            $catStmt = $pdo->prepare("SELECT DISTINCT category FROM data_plans WHERE active = 1 AND network_id = ? AND TRIM(category) <> '' ORDER BY category COLLATE NOCASE");
+            $catStmt->execute([$selected]);
+            $categories = array_map('strval', $catStmt->fetchAll(\PDO::FETCH_COLUMN));
+        }
+        if ($category !== '' && !in_array($category, $categories, true)) $category = '';
         $plans = [];
         if ($networks) {
-            $stmt = $pdo->prepare("SELECT * FROM data_plans WHERE active = 1 AND network_id = ? ORDER BY featured DESC, CASE WHEN provider_plan_id = '265' THEN 0 ELSE 1 END, retail_price_kobo ASC, CAST(provider_plan_id AS INTEGER) ASC");
-            $stmt->execute([$selected]);
+            $sql = 'SELECT * FROM data_plans WHERE active = 1 AND network_id = ?';
+            $params = [$selected];
+            if ($category !== '') {
+                $sql .= ' AND category = ?';
+                $params[] = $category;
+            }
+            $sql .= " ORDER BY featured DESC, CASE WHEN provider_plan_id = '265' THEN 0 ELSE 1 END, retail_price_kobo ASC, CAST(provider_plan_id AS INTEGER) ASC";
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
             $plans = $stmt->fetchAll();
         }
         $launch = $pdo->prepare('SELECT * FROM data_plans WHERE provider_plan_id = ? AND active = 1');
@@ -45,6 +60,9 @@ final class DataController extends Controller
             'networks' => $networks,
             'networkNames' => $names,
             'selectedNetwork' => $selected,
+            'category' => $category,
+            'selectedCategory' => $category,
+            'categories' => $categories,
             'plans' => $plans,
             'launchPlan' => $launchPlan,
             'wallet' => $wallet,

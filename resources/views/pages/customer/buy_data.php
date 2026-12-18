@@ -3,6 +3,8 @@ use App\Core\Money;
 $loggedIn = $user !== null;
 $first = true;
 $launch = $launchPlan ?? null;
+$categories = $categories ?? [];
+$selectedCategory = $selectedCategory ?? '';
 ?>
 <div class="section-head">
   <div>
@@ -24,7 +26,7 @@ $launch = $launchPlan ?? null;
     <div>
       <span class="tag">LAUNCH PLAN · ID <?= e($launch['provider_plan_id']) ?></span>
       <h2 style="margin-bottom:.2rem"><?= e($launch['plan_name']) ?></h2>
-      <p class="muted" style="margin:0"><?= e($launch['allowance']) ?> data · <?= e($launch['validity'] ?: '1 Day') ?> validity · <?= e($launch['network_name']) ?></p>
+      <p class="muted" style="margin:0"><?= e($launch['allowance']) ?> data · <?= e($launch['validity'] ?: '1 Day') ?> validity · <?= e($launch['network_name']) ?> · <?= e(trim((string) ($launch['category'] ?? '')) ?: 'General') ?></p>
     </div>
     <div style="text-align:right">
       <div class="price"><?= e(Money::format((int) $launch['retail_price_kobo'])) ?></div>
@@ -39,8 +41,17 @@ $launch = $launchPlan ?? null;
   <?php endforeach; ?>
 </nav>
 
+<?php if ($categories): ?>
+<nav class="network-tabs category-tabs" aria-label="Plan categories">
+  <a class="network-tab <?= $selectedCategory === '' ? 'active' : '' ?>" href="<?= e(url('/buy-data?network=' . (int) $selectedNetwork)) ?>">All plans</a>
+  <?php foreach ($categories as $cat): ?>
+    <a class="network-tab <?= $selectedCategory === $cat ? 'active' : '' ?>" href="<?= e(url('/buy-data?network=' . (int) $selectedNetwork . '&category=' . rawurlencode($cat))) ?>"><?= e($cat) ?></a>
+  <?php endforeach; ?>
+</nav>
+<?php endif; ?>
+
 <?php if (!$plans): ?>
-  <div class="card empty">No data plans are currently available on this network. Please check another network or check back later.</div>
+  <div class="card empty"><?= $selectedCategory !== '' ? 'No data plans are currently available in the ' . e($selectedCategory) . ' category on this network.' : 'No data plans are currently available on this network.' ?> Please check another category or network, or check back later.</div>
 <?php else: ?>
   <form method="post" action="<?= e(url('/buy-data/confirm')) ?>" data-once data-busy-text="Checking…">
     <?= csrf_field() ?>
@@ -63,6 +74,7 @@ $launch = $launchPlan ?? null;
             </div>
             <div class="plan-tags">
               <span class="pill"><?= e($plan['allowance']) ?></span>
+              <span class="pill"><?= e(trim((string) ($plan['category'] ?? '')) ?: 'General') ?></span>
               <?php if ($plan['plan_type'] !== ''): ?><span class="pill pill-dark"><?= e($plan['plan_type']) ?></span><?php endif; ?>
               <?php if ((int) $plan['featured'] === 1): ?><span class="pill pill-lime">Featured</span><?php endif; ?>
               <span class="pill">ID <?= e($plan['provider_plan_id']) ?></span>

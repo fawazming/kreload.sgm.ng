@@ -65,6 +65,9 @@ return static function (Router $router): void {
     $router->post('/admin/orders/{id}/requery', [Admin\OrderController::class, 'requery'], ['admin']);
     $router->get('/admin/catalogue', [Admin\CatalogueController::class, 'index'], ['admin']);
     $router->post('/admin/catalogue/sync', [Admin\CatalogueController::class, 'sync'], ['admin']);
+    $router->post('/admin/catalogue/import', [Admin\CatalogueController::class, 'import'], ['admin']);
+    $router->post('/admin/catalogue/bulk', [Admin\CatalogueController::class, 'bulk'], ['admin']);
+    $router->post('/admin/catalogue/{id}/category', [Admin\CatalogueController::class, 'updateCategory'], ['admin']);
     $router->post('/admin/catalogue/{id}/toggle', [Admin\CatalogueController::class, 'toggle'], ['admin']);
     $router->post('/admin/catalogue/{id}/pricing', [Admin\CatalogueController::class, 'updatePricing'], ['admin']);
     $router->get('/admin/pricing', [Admin\PricingController::class, 'index'], ['admin']);

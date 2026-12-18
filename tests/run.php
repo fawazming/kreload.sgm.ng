@@ -8,6 +8,7 @@ use App\Core\Csrf;
 use App\Core\Database;
 use App\Core\Logger;
 use App\Core\Money;
+use App\Core\View;
 use App\Services\CatalogueService;
 use App\Services\NotificationService;
 use App\Services\OrderService;
@@ -860,6 +861,263 @@ test('reconcile runs safely and returns summary', function () {
     $summary = OrderService::reconcile();
     assert_true(isset($summary['checked'], $summary['succeeded'], $summary['failed'], $summary['still_pending']));
     assert_true($summary['checked'] >= 0);
+});
+
+echo "\n[9] Dashboard marquee, WhatsApp channel and data catalogue management\n";
+
+test('dashboard marquee and WhatsApp channel settings are configurable and validated', function () {
+    Settings::set('dashboard_marquee_enabled', '0');
+    Settings::set('dashboard_marquee_text', 'Weekend promo');
+    assert_same('', Settings::dashboardMarqueeText(), 'Disabled marquee returns blank');
+    Settings::set('dashboard_marquee_enabled', '1');
+    assert_same('Weekend promo', Settings::dashboardMarqueeText());
+
+    assert_same('', Settings::validateWhatsappChannelUrl(''));
+    assert_same('https://whatsapp.com/channel/ABC123', Settings::validateWhatsappChannelUrl(' https://whatsapp.com/channel/ABC123 '));
+    assert_same('https://chat.whatsapp.com/InviteXYZ', Settings::validateWhatsappChannelUrl('https://chat.whatsapp.com/InviteXYZ'));
+    assert_same('https://wa.me/2348012345678', Settings::validateWhatsappChannelUrl('https://wa.me/2348012345678'));
+    foreach ([
+        'http://whatsapp.com/channel/ABC123',
+        'https://evil.example/channel/ABC123',
+        'https://whatsapp.com.evil.example/ABC123',
+        'https://wa.me.evil.example/2348012345678',
+        'javascript:alert(1)',
+    ] as $badUrl) {
+        assert_throws(fn() => Settings::validateWhatsappChannelUrl($badUrl), 'Rejected invalid URL: ' . $badUrl);
+    }
+
+    Settings::set('whatsapp_channel_url', 'https://whatsapp.com/channel/PromoChannel');
+    Settings::set('whatsapp_channel_label', 'Join our channel');
+    assert_same('https://whatsapp.com/channel/PromoChannel', Settings::whatsappChannelUrl());
+    assert_same('Join our channel', Settings::whatsappChannelLabel());
+    Settings::set('whatsapp_channel_url', 'https://evil.example/channel/bad');
+    assert_same('', Settings::whatsappChannelUrl(), 'Invalid stored URL fails safe');
+    Settings::set('whatsapp_channel_label', '');
+    assert_same('Join our WhatsApp channel', Settings::whatsappChannelLabel());
+
+    Settings::setMany([
+        'dashboard_marquee_enabled' => '0',
+        'dashboard_marquee_text' => '',
+        'whatsapp_channel_url' => '',
+        'whatsapp_channel_label' => 'Join our WhatsApp channel',
+    ]);
+});
+
+test('dashboard marquee and WhatsApp channel button render accessibly and safely', function () {
+    $renderUser = makeUser('dashboard-view@example.test', 'customer');
+    $_SESSION = ['user_id' => $renderUser['id']];
+    $authProp = new ReflectionProperty(Auth::class, 'user');
+    $authProp->setAccessible(true);
+    $authProp->setValue(null, null);
+    $baseData = [
+        'title' => 'Dashboard',
+        'wallet' => ['balance_kobo' => 12345],
+        'balanceKobo' => 12345,
+        'recentOrders' => [],
+        'recentLedger' => [],
+        'stats' => [],
+        'featuredPlans' => [],
+        'airtimeEnabled' => false,
+        'airtimeNetworks' => [],
+        'phone' => '',
+    ];
+    try {
+        $html = View::render('pages/customer/dashboard', $baseData + [
+            'marqueeText' => 'Weekend promo: <b>₦1 off</b>',
+            'whatsappChannelUrl' => 'https://whatsapp.com/channel/ABC123',
+            'whatsappChannelLabel' => 'Join our WhatsApp channel',
+        ], null);
+        assert_true(str_contains($html, 'class="marquee-alert"'), 'Enabled marquee renders');
+        assert_true(str_contains($html, 'role="region"'), 'Marquee is an accessible region');
+        assert_true(str_contains($html, 'aria-label="Announcement"'));
+        assert_true(str_contains($html, 'Weekend promo: &lt;b&gt;₦1 off&lt;/b&gt;'), 'Marquee text is escaped');
+        assert_true(!str_contains($html, '<b>₦1 off</b>'), 'Raw HTML in marquee text is never emitted');
+        assert_true(str_contains($html, 'class="btn btn-whatsapp"'), 'WhatsApp channel button renders');
+        assert_true(str_contains($html, 'href="https://whatsapp.com/channel/ABC123"'));
+        assert_true(str_contains($html, 'target="_blank" rel="noopener noreferrer"'));
+        assert_true(str_contains($html, 'Join our WhatsApp channel'));
+        assert_true(!str_contains($html, 'GladTidings'), 'Customer dashboard has no provider branding');
+
+        $hidden = View::render('pages/customer/dashboard', $baseData + [
+            'marqueeText' => '',
+            'whatsappChannelUrl' => '',
+            'whatsappChannelLabel' => 'Join our WhatsApp channel',
+        ], null);
+        assert_true(!str_contains($hidden, 'marquee-alert'), 'Blank/disabled marquee is hidden');
+        assert_true(!str_contains($hidden, 'btn-whatsapp'), 'Blank WhatsApp URL hides the button');
+
+        $home = View::render('pages/home', [
+            'title' => 'Buy data in seconds',
+            'plans' => [],
+            'launchPlan' => null,
+            'lastSync' => null,
+            'networkNames' => [1 => 'MTN', 2 => 'Airtel', 3 => 'Glo', 4 => '9mobile'],
+            'whatsappChannelUrl' => 'https://chat.whatsapp.com/CommunityRoom',
+            'whatsappChannelLabel' => 'Join our WhatsApp channel',
+        ], null);
+        assert_true(str_contains($home, 'class="btn btn-whatsapp"'), 'Home page shows the WhatsApp channel button');
+        assert_true(str_contains($home, 'href="https://chat.whatsapp.com/CommunityRoom"'));
+    } finally {
+        $authProp->setValue(null, null);
+        $_SESSION = [];
+    }
+});
+
+test('plan categories infer, normalize and preserve launch plan category', function () {
+    assert_same('Awoof', CatalogueService::inferCategory('MTN AWOOF', '1 Day', 'MTN 10GB'));
+    assert_same('Weekly', CatalogueService::inferCategory('VTU', '7 Days'));
+    assert_same('Weekly', CatalogueService::inferCategory('VTU', '1 Week'));
+    assert_same('Monthly', CatalogueService::inferCategory('Gifting', '30 Days'));
+    assert_same('Monthly', CatalogueService::inferCategory('', '1 Month'));
+    assert_same('Daily', CatalogueService::inferCategory('VTU', '1 Day'));
+    assert_same('General', CatalogueService::inferCategory('SME', ''));
+    assert_same('VIP Night', CatalogueService::normalizeCategory('  <b>VIP</b>   Night  '));
+    assert_same('General', CatalogueService::normalizeCategory('   '));
+    assert_same(60, strlen(CatalogueService::normalizeCategory(str_repeat('A', 80))));
+
+    $launch = OrderService::findPlan('265');
+    assert_true($launch !== null);
+    assert_same('Awoof', $launch['category'], 'Launch plan seeded with Awoof category');
+    $cats = CatalogueService::categories();
+    foreach (['Daily', 'Weekly', 'Monthly', 'Awoof', 'General'] as $defaultCategory) {
+        assert_true(in_array($defaultCategory, $cats, true), 'Missing default category ' . $defaultCategory);
+    }
+});
+
+test('comma-separated plan codes parse, dedupe and reject invalid tokens', function () {
+    $parsed = CatalogueService::parsePlanIds(' 901, 902,901 , ABC-1 ,  bad!id, , ');
+    assert_same(['901', '902', 'ABC-1'], $parsed['ids']);
+    assert_same(['bad!id'], $parsed['invalid']);
+
+    $empty = CatalogueService::parsePlanIds(' ,, ');
+    assert_same([], $empty['ids']);
+    assert_same([], $empty['invalid']);
+});
+
+test('selective plan upload imports only matching comma-separated provider IDs', function () {
+    $catalogue = ['data_plans' => [[
+        'name' => 'MTN',
+        'items' => [
+            ['id' => 901, 'dataplan_id' => '901', 'network' => 1, 'plan_type' => 'VTU', 'plan_network' => 'MTN', 'month_validate' => '1 Day', 'plan' => '1GB', 'plan_amount' => '300', 'api_price' => '200'],
+            ['id' => 902, 'dataplan_id' => '902', 'network' => 1, 'plan_type' => 'VTU', 'plan_network' => 'MTN', 'month_validate' => '7 Days', 'plan' => '2GB', 'plan_amount' => '400', 'api_price' => '300'],
+            ['id' => 903, 'dataplan_id' => '903', 'network' => 1, 'plan_type' => 'VTU', 'plan_network' => 'MTN', 'month_validate' => '30 Days', 'plan' => '5GB', 'plan_amount' => '900', 'api_price' => '700'],
+        ],
+    ]]];
+    $calls = [];
+    $transport = makeTransport($calls, fn() => ['raw' => json_encode($catalogue), 'http' => 200, 'error' => '', 'errno' => 0]);
+    $provider = new GladTidingsProvider([
+        'gladtidings_base_url' => 'https://www.gladtidingsdata.com',
+        'gladtidings_api_token' => 'T',
+        'provider_mode' => 'live',
+    ], $transport);
+    $findPlan = static function (string $providerPlanId): ?array {
+        $stmt = Database::pdo()->prepare('SELECT * FROM data_plans WHERE provider_plan_id = ?');
+        $stmt->execute([$providerPlanId]);
+        return $stmt->fetch() ?: null;
+    };
+
+    $res = CatalogueService::importPlanIds('901, 902, 999, 901', $provider, 'Weekend');
+    assert_true($res['ok'], $res['message']);
+    assert_same(2, $res['count']);
+    assert_same(['901', '902'], $res['imported']);
+    assert_same(['999'], $res['missing']);
+    assert_same(1, count($calls), 'Provider catalogue loaded once for the upload');
+    $p901 = $findPlan('901');
+    $p902 = $findPlan('902');
+    assert_true($p901 !== null && $p902 !== null);
+    assert_true($findPlan('903') === null, 'Unrequested provider plans are not imported');
+    assert_same('Weekend', $p901['category']);
+    assert_same('Weekend', $p902['category']);
+
+    $refresh = CatalogueService::importPlanIds('902', $provider);
+    assert_true($refresh['ok'], $refresh['message']);
+    assert_same(['902'], $refresh['imported']);
+    assert_same('Weekend', $findPlan('902')['category'], 'Re-import preserves an admin-assigned category');
+    assert_true($findPlan('903') === null, 'Selective refresh leaves other plans untouched');
+
+    $bad = CatalogueService::importPlanIds('901, bad!id', $provider);
+    assert_true(!$bad['ok'], 'Invalid plan code list should be rejected');
+    assert_same(2, count($calls), 'Invalid input is rejected before calling the provider');
+});
+
+test('bulk categorisation and deletion affect only selected plans', function () {
+    $idOf = static function (string $providerPlanId): int {
+        $stmt = Database::pdo()->prepare('SELECT id FROM data_plans WHERE provider_plan_id = ?');
+        $stmt->execute([$providerPlanId]);
+        return (int) $stmt->fetchColumn();
+    };
+    $categoryOf = static function (int $id): string {
+        $stmt = Database::pdo()->prepare('SELECT category FROM data_plans WHERE id = ?');
+        $stmt->execute([$id]);
+        return (string) $stmt->fetchColumn();
+    };
+    $id901 = $idOf('901');
+    $id902 = $idOf('902');
+    assert_true($id901 > 0 && $id902 > 0);
+
+    $updated = CatalogueService::categorizePlans([$id901, $id902, $id901, 0, -4], 'Night Bundles');
+    assert_same(2, $updated, 'Each selected plan updated once');
+    assert_same('Night Bundles', $categoryOf($id901));
+    assert_same('Night Bundles', $categoryOf($id902));
+
+    $deleted = CatalogueService::deletePlans([$id901, $id901, 0, -7]);
+    assert_same(1, $deleted, 'Only selected existing rows deleted');
+    assert_same(0, $idOf('901'));
+    assert_same($id902, $idOf('902'), 'Unselected plan remains');
+    assert_true(OrderService::findPlan('265') !== null, 'Launch plan remains after bulk delete');
+});
+
+test('admin catalogue and storefront views expose category, bulk, upload and channel controls', function () {
+    $adminHtml = View::render('pages/admin/catalogue', [
+        'title' => 'Data catalogue',
+        'plans' => [[
+            'id' => 10, 'provider_plan_id' => '901', 'network_id' => 1, 'network_name' => 'MTN',
+            'plan_type' => 'VTU', 'plan_name' => 'MTN 1GB — VTU', 'allowance' => '1GB', 'validity' => '1 Day',
+            'provider_price_kobo' => 20000, 'retail_price_kobo' => 22000, 'markup_percent' => null,
+            'fixed_price_kobo' => null, 'active' => 1, 'featured' => 0, 'category' => 'Daily',
+        ]],
+        'logs' => [],
+        'q' => '',
+        'network' => 0,
+        'category' => '',
+        'categories' => ['Daily', 'Weekly', 'General'],
+        'lastSync' => null,
+        'launchPlanId' => '265',
+        'providerMode' => 'mock',
+        'providerPriceSource' => 'api_price',
+    ], null);
+    assert_true(str_contains($adminHtml, '/admin/catalogue/import'), 'Upload form action exists');
+    assert_true(str_contains($adminHtml, 'name="plan_ids"'), 'Comma-separated plan IDs field exists');
+    assert_true(str_contains($adminHtml, 'id="catalogue-bulk-form"'), 'Bulk form exists');
+    assert_true(str_contains($adminHtml, 'name="bulk_action" value="delete"'), 'Bulk delete submit exists');
+    assert_true(str_contains($adminHtml, 'name="bulk_action" value="categorize"'), 'Bulk category submit exists');
+    assert_true(str_contains($adminHtml, 'data-confirm="Delete selected plans'), 'Bulk delete asks for confirmation');
+    assert_true(str_contains($adminHtml, 'id="category" name="category"'), 'Category filter exists');
+    assert_true(str_contains($adminHtml, 'data-select-all="catalogue-plans"'));
+    assert_true(str_contains($adminHtml, '/admin/catalogue/10/category'), 'Per-plan category form exists');
+    assert_true(str_contains($adminHtml, 'name="plan_ids[]" value="10" form="catalogue-bulk-form"'), 'Row checkbox is linked to bulk form');
+
+    $storeHtml = View::render('pages/customer/buy_data', [
+        'title' => 'Buy data',
+        'networks' => [1],
+        'networkNames' => [1 => 'MTN'],
+        'selectedNetwork' => 1,
+        'selectedCategory' => 'Daily',
+        'categories' => ['Daily', 'Weekly'],
+        'plans' => [[
+            'id' => 1, 'provider_plan_id' => '901', 'network_id' => 1, 'network_name' => 'MTN',
+            'plan_type' => 'VTU', 'plan_name' => 'MTN 1GB — VTU', 'allowance' => '1GB', 'validity' => '1 Day',
+            'retail_price_kobo' => 50000, 'featured' => 0, 'category' => 'Daily', 'active' => 1,
+        ]],
+        'launchPlan' => null,
+        'wallet' => null,
+        'lastSync' => null,
+        'phone' => '',
+    ], null);
+    assert_true(str_contains($storeHtml, 'class="network-tabs category-tabs"'), 'Storefront category tabs exist');
+    assert_true(str_contains($storeHtml, '/buy-data?network=1&amp;category=Daily'), 'Category filter links preserve network');
+    assert_true(str_contains($storeHtml, 'All plans'));
+    assert_true(str_contains($storeHtml, '<span class="pill">Daily</span>'), 'Plan category is shown on storefront cards');
 });
 
 // Cleanup temporary database

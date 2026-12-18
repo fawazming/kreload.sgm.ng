@@ -129,6 +129,29 @@ $dateFormat = fn(string $v) => $v;
       <div class="field"><label for="support_phone">Support phone</label><input id="support_phone" name="support_phone" type="text" value="<?= e((string) Settings::get('support_phone', '')) ?>"></div>
       <div class="field"><label for="support_whatsapp">Support WhatsApp</label><input id="support_whatsapp" name="support_whatsapp" type="text" value="<?= e((string) Settings::get('support_whatsapp', '')) ?>" placeholder="2348012345678"></div>
     </div>
+    <hr class="divider">
+    <h3>Customer dashboard alert &amp; WhatsApp channel</h3>
+    <div class="field">
+      <label class="checkbox"><input type="checkbox" name="dashboard_marquee_enabled" value="1" <?= Settings::bool('dashboard_marquee_enabled') ? 'checked' : '' ?>> Show the scrolling notification marquee on the customer dashboard</label>
+    </div>
+    <div class="field">
+      <label for="dashboard_marquee_text">Marquee alert text</label>
+      <input id="dashboard_marquee_text" name="dashboard_marquee_text" type="text" maxlength="280" value="<?= e((string) Settings::get('dashboard_marquee_text', '')) ?>" placeholder="e.g. 🎉 Weekend promo: enjoy ₦1 off every airtime recharge!">
+      <div class="hint">Plain text, up to 280 characters. Shown as a scrolling alert at the top of every customer dashboard when enabled and non-empty.</div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="whatsapp_channel_url">WhatsApp channel URL</label>
+        <input id="whatsapp_channel_url" name="whatsapp_channel_url" type="url" maxlength="300" value="<?= e((string) Settings::get('whatsapp_channel_url', '')) ?>" placeholder="https://whatsapp.com/channel/...">
+        <div class="hint">Use an <code>https://</code> WhatsApp link (for example <code>https://whatsapp.com/channel/...</code> or <code>https://chat.whatsapp.com/...</code>). Leave blank to hide the button.</div>
+      </div>
+      <div class="field">
+        <label for="whatsapp_channel_label">WhatsApp button label</label>
+        <input id="whatsapp_channel_label" name="whatsapp_channel_label" type="text" maxlength="60" value="<?= e((string) Settings::get('whatsapp_channel_label', 'Join our WhatsApp channel')) ?>">
+        <div class="hint">Shown on the customer dashboard and public home page when the channel URL is set.</div>
+      </div>
+    </div>
+    <hr class="divider">
     <div class="field-row-3">
       <div class="field"><label for="currency">Currency</label><input id="currency" name="currency" type="text" value="<?= e((string) Settings::get('currency', 'NGN')) ?>"></div>
       <div class="field"><label for="timezone">Display timezone</label><select id="timezone" name="timezone"><?php foreach ($timezones as $tz): ?><option value="<?= e($tz) ?>" <?= Settings::get('timezone') === $tz ? 'selected' : '' ?>><?= e($tz) ?></option><?php endforeach; ?></select></div>

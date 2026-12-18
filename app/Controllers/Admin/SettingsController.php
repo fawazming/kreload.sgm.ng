@@ -134,6 +134,13 @@ final class SettingsController extends Controller
         return $pairs;
     }
 
+    /** Plain text with tags stripped, whitespace collapsed and a safe length cap. */
+    private function limitedText(string $value, int $maxLength): string
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', strip_tags($value)) ?? '');
+        return function_exists('mb_substr') ? mb_substr($clean, 0, $maxLength, 'UTF-8') : substr($clean, 0, $maxLength);
+    }
+
     private function sitePairs(): array
     {
         $pairs = [
@@ -143,6 +150,10 @@ final class SettingsController extends Controller
             'support_phone' => Request::str('support_phone', ''),
             'support_whatsapp' => Request::str('support_whatsapp', ''),
             'currency' => Request::str('currency', 'NGN') ?: 'NGN',
+            'dashboard_marquee_enabled' => Request::post('dashboard_marquee_enabled') ? '1' : '0',
+            'dashboard_marquee_text' => $this->limitedText(Request::str('dashboard_marquee_text', ''), 280),
+            'whatsapp_channel_url' => Settings::validateWhatsappChannelUrl(Request::str('whatsapp_channel_url', '')),
+            'whatsapp_channel_label' => $this->limitedText(Request::str('whatsapp_channel_label', 'Join our WhatsApp channel'), 60) ?: 'Join our WhatsApp channel',
         ];
         if ($pairs['support_email'] !== '' && !filter_var($pairs['support_email'], FILTER_VALIDATE_EMAIL)) {
             throw new \InvalidArgumentException('Support email is invalid.');

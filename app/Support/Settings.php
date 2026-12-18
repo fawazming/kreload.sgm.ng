@@ -26,6 +26,11 @@ final class Settings
             'support_email' => '',
             'support_phone' => '',
             'support_whatsapp' => '',
+            // Customer dashboard notification marquee and WhatsApp channel button.
+            'dashboard_marquee_enabled' => '0',
+            'dashboard_marquee_text' => '',
+            'whatsapp_channel_url' => '',
+            'whatsapp_channel_label' => 'Join our WhatsApp channel',
             'currency' => (string) Env::get('APP_CURRENCY', 'NGN'),
             'timezone' => (string) Env::get('APP_TIMEZONE', 'Africa/Lagos'),
             'maintenance_mode' => '0',
@@ -143,6 +148,49 @@ final class Settings
         Database::transaction(function () use ($pairs) {
             foreach ($pairs as $k => $v) self::set($k, $v);
         });
+    }
+
+    /** Announcement text for the customer dashboard marquee; blank means the marquee is hidden. */
+    public static function dashboardMarqueeText(): string
+    {
+        if (!self::bool('dashboard_marquee_enabled')) return '';
+        return trim((string) self::get('dashboard_marquee_text', ''));
+    }
+
+    /**
+     * Validate an admin-configured WhatsApp channel URL. Blank clears the setting.
+     *
+     * @throws \InvalidArgumentException when the URL is not a safe HTTPS WhatsApp link
+     */
+    public static function validateWhatsappChannelUrl(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') return '';
+        if (!filter_var($url, FILTER_VALIDATE_URL) || strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+            throw new \InvalidArgumentException('WhatsApp channel URL must be a valid https:// link.');
+        }
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $allowed = $host === 'whatsapp.com' || str_ends_with($host, '.whatsapp.com') || $host === 'wa.me' || str_ends_with($host, '.wa.me');
+        if (!$allowed) {
+            throw new \InvalidArgumentException('WhatsApp channel URL must point to whatsapp.com, chat.whatsapp.com or wa.me.');
+        }
+        return $url;
+    }
+
+    /** Stored WhatsApp channel URL, or blank if unset/invalid. */
+    public static function whatsappChannelUrl(): string
+    {
+        try {
+            return self::validateWhatsappChannelUrl((string) self::get('whatsapp_channel_url', ''));
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    public static function whatsappChannelLabel(): string
+    {
+        $label = trim((string) self::get('whatsapp_channel_label', ''));
+        return $label !== '' ? $label : 'Join our WhatsApp channel';
     }
 
     public static function resetCache(): void { self::$cache = null; }

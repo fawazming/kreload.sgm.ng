@@ -34,6 +34,8 @@ final class HomeController extends Controller
             'launchPlan' => $launchPlan,
             'lastSync' => $lastSync,
             'networkNames' => [1 => 'MTN', 2 => 'Airtel', 3 => 'Glo', 4 => '9mobile'],
+            'whatsappChannelUrl' => Settings::whatsappChannelUrl(),
+            'whatsappChannelLabel' => Settings::whatsappChannelLabel(),
         ]);
     }
 }

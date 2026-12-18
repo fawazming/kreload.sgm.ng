@@ -63,6 +63,9 @@ final class DashboardController extends Controller
             'airtimeMin' => (string) Settings::get('airtime_min_naira', '50'),
             'airtimeMax' => (string) Settings::get('airtime_max_naira', '50000'),
             'airtimeDiscountLabel' => PricingService::airtimeDiscountLabel(),
+            'marqueeText' => Settings::dashboardMarqueeText(),
+            'whatsappChannelUrl' => Settings::whatsappChannelUrl(),
+            'whatsappChannelLabel' => Settings::whatsappChannelLabel(),
             'phone' => Auth::user()['phone'] ?? '',
         ]);
     }
